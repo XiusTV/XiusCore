@@ -6,6 +6,13 @@ All modular **Xius** addons plug directly into **Xius Core**'s centralized setti
 
 ---
 
+## Compatibility
+
+* **World of Warcraft: Forever**
+* **World of Warcraft: Retail**
+
+---
+
 ## Core Features
 
 * **Unified Settings Workspace (`/xius`):** Movable, resizable, live-searchable dark-mode configuration window that automatically organizes every installed **Xius** addon in one place.
