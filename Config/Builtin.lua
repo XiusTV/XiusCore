@@ -79,17 +79,17 @@ Lib:RegisterModule({
         if activeTab == "general" then
             api:AddSection("Loot, vendors, and repair")
             api:AddCheckbox("Faster auto-loot", function()
-                return Flag("fasterLoot", true)
+                return Flag("fasterLoot", false)
             end, function(value)
                 SetQoL("fasterLoot", value)
             end, "Loots a corpse as soon as it opens. Hold Shift to look through the window instead.")
             api:AddCheckbox("Sell gray items", function()
-                return Flag("autoSellJunk", true)
+                return Flag("autoSellJunk", false)
             end, function(value)
                 SetQoL("autoSellJunk", value)
             end, "Sells poor-quality items at vendors and prints the gold earned.")
             api:AddCheckbox("Auto repair", function()
-                return Flag("autoRepair", true)
+                return Flag("autoRepair", false)
             end, function(value)
                 SetQoL("autoRepair", value)
             end, "Repairs at vendors and prints the cost.")
@@ -190,11 +190,34 @@ Lib:RegisterModule({
             end, "Releases your spirit automatically in battlegrounds and arenas.")
         elseif activeTab == "interface" then
             api:AddSection("Interface, map, and combat")
+            local partyRaidRow = api:AddCheckbox("Hide Default Party & Raid Frames", function()
+                return QoLDB().hideBlizzardPartyRaid == true
+            end, function(value)
+                SetQoL("hideBlizzardPartyRaid", value == true)
+            end, "Hides Blizzard's default party frames, raid frames, and raid manager drawer while leaving Player, Target, and Focus frames untouched.")
+            local partyRaidCheck = partyRaidRow and partyRaidRow.checkButton
+            if partyRaidCheck then
+                local function SyncPartyRaidCheck(self)
+                    self:SetChecked(QoLDB().hideBlizzardPartyRaid == true)
+                end
+                SyncPartyRaidCheck(partyRaidCheck)
+                if partyRaidCheck.HookScript then
+                    partyRaidCheck:HookScript("OnShow", SyncPartyRaidCheck)
+                end
+                if partyRaidRow.HookScript then
+                    partyRaidRow:HookScript("OnShow", function()
+                        SyncPartyRaidCheck(partyRaidCheck)
+                    end)
+                end
+                function partyRaidRow:Refresh()
+                    SyncPartyRaidCheck(partyRaidCheck)
+                end
+            end
             api:AddCheckbox("Quest log collapse arrow", function()
                 return Flag("questLogCollapse", true)
             end, function(value)
                 SetQoL("questLogCollapse", value)
-            end, "Puts an arrow on the seam between the world map and the quest list. Works on the default map and with OpenMap. It stays hidden during combat.")
+            end, "Puts an arrow on the seam between the world map and the quest list. Built into Xius Core. Protected map changes wait until combat ends.")
             api:AddCheckbox("Show quest levels", function()
                 return Flag("questLevels", false)
             end, function(value)
@@ -229,18 +252,31 @@ Lib:RegisterModule({
                 return Flag("classNameBg", false)
             end, function(value)
                 SetQoL("classNameBg", value)
-            end, "Colors the player and target name plates with their class color.")
+            end, "Paints a class gradient inside the player, target, and focus name plates and turns those names white. Hostile, neutral, and friendly creatures use crimson, amber, and green. Uncheck to restore the normal frames.")
             api:AddCheckbox("Character sheet durability display", function()
                 return Flag("durability", true)
             end, function(value)
                 SetQoL("durability", value)
             end, "Shows current/max durability outside each equipped gear slot and an armored-man total durability readout in the bottom-left corner of the character sheet.")
+            api:AddSection("Chat")
+            api:AddCheckbox("Save chat history across reloads", function()
+                return Flag("saveChatHistory", true)
+            end, function(value)
+                SetQoL("saveChatHistory", value)
+            end, "Keeps the last 200 lines per chat window (Combat Log excluded) in XiusUIDB so they come back after /reload or relog.")
+            api:AddButtonRow("Clear saved chat", "Clear Saved Chat", function()
+                local chat = XiusUI.modules and XiusUI.modules.ChatHistory
+                if chat and chat.Clear then
+                    chat:Clear()
+                elseif QOL and QOL.ClearChatHistory then
+                    QOL:ClearChatHistory()
+                end
+            end, "Wipes the stored chat history for every chat window. Live chat is not cleared.")
         end
     end,
 })
 
--- Runtime lives in the XiusOpenFlightPath satellite. Resolve the module
--- dynamically so Builtin settings still work after that addon registers.
+-- Built-in Flight Map module (Modules/FlightMap.lua).
 local function GetFlightMapModule()
     return XiusUI.modules and XiusUI.modules.FlightMap
 end
@@ -440,7 +476,7 @@ Lib:RegisterModule({
     buildContent = function(_, api)
         local general = GeneralDB()
         api:AddSection("General")
-        api:AddNote("The minimap button opens this window. Reset Window puts the window back in the middle of the screen at its original size.")
+        api:AddNote("Minimap button: Left-Click opens this window, Right-Click toggles frame movers, Middle-Click opens Xius Instances when it is loaded, and Drag moves the icon. Reset Window puts the window back in the middle of the screen at its original size.")
         api:AddCheckbox("Show Minimap Button", function()
             return general.showMinimap ~= false
         end, function(value)
@@ -448,12 +484,12 @@ Lib:RegisterModule({
             if XiusUI.RefreshMinimapButton then
                 XiusUI:RefreshMinimapButton()
             end
-        end, "Left-click opens Xius Core. Right-click toggles frame movers. Middle-click toggles Layer Swap. Drag moves the icon.")
+        end, "Left-Click: Open Settings. Right-Click: Toggle Frame Movers. Middle-Click: Open Xius Instances (when loaded). Drag: Move Minimap Icon.")
         api:AddCheckbox("Shell chat notices", function()
             return general.chat ~= false
         end, function(value)
             general.chat = value and true or false
-        end, "Shows the short Xius UI load messages. Module messages keep their own switches.")
+        end, "Shows the short Xius Core load messages. Module messages keep their own switches.")
         api:AddButton("Reset Window", function()
             if Lib.ResetWindow then
                 Lib:ResetWindow()
@@ -466,20 +502,20 @@ Lib:RegisterModule({
                 return gold:GetDB()
             end
             api:AddSection("Account Gold")
-            api:AddNote("The bag still shows only this character's gold. Hover the coins to see every character on the account.")
-            api:AddCheckbox("Enable bag gold hover tooltip", function()
+            api:AddNote("The bag still shows only this character's gold. Hover the coins to see every saved character on the account, richest first. On Forever, full First Last names are stored so two characters named Xius stay separate. Type /xius gold to print the raw saved list.")
+            api:AddCheckbox("Enable Account Gold Tracking", function()
                 return GoldDB().enabled ~= false
             end, function(value)
                 GoldDB().enabled = value and true or false
                 if gold.SyncEvents then
                     gold:SyncEvents()
                 end
-            end, "Shows the account breakdown when you hover the gold, silver, or copper on your bag.")
-            api:AddCheckbox("Show characters from all realms", function()
-                return GoldDB().showAllRealms ~= false
+            end, "When on, records each character's gold and shows the account breakdown on bag-coin hover. When off, stops recording and leaves Blizzard's default money tooltip alone.")
+            api:AddCheckbox("Show Character Last Names", function()
+                return GoldDB().showLastNames ~= false
             end, function(value)
-                GoldDB().showAllRealms = value and true or false
-            end, "Turn this off to list only characters on the realm you are playing.")
+                GoldDB().showLastNames = value and true or false
+            end, "When on, the tooltip shows First Last on Forever. When off, it shows the first name only.")
             api:AddCheckbox("Hide characters with 0 copper", function()
                 return GoldDB().hideZero and true or false
             end, function(value)
@@ -515,7 +551,7 @@ Lib:RegisterModule({
             api:AddNote("Enable XiusLayer to configure layer swapping and hosting.")
             return
         end
-        api:AddNote("Type /xls or /ls to open the Layer Swap panel, or middle-click the Xius Core minimap button.")
+        api:AddNote("Type /xlayer to open the Layer Swap panel. The Xius Core minimap icon opens Settings with Left-Click, toggles frame movers with Right-Click, opens Xius Instances with Middle-Click when loaded, and moves with Drag.")
         api:AddSection("Hosting")
         api:AddCheckbox("Host swaps for others", layer.isHosting, layer.setHosting, "Invite players who ask for a layer while you are alone.")
         api:AddCheckbox("Pause hosting in combat", layer.getCombatPause, layer.setCombatPause, "Stop inviting while you are in combat.")

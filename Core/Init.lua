@@ -16,35 +16,51 @@ local remove = table.remove
 XiusUI = XiusUI or {}
 
 XiusUI.VERSION = "1.1.0"
-XiusUI.TITLE = "Xius UI"
+XiusUI.TITLE = "Xius Core"
 XiusUI.isCore = true
 
 -- Midnight can hand back secret values. Reading or comparing one throws.
+-- issecretvalue / canaccessvalue run before type(), tostring, format, or concat.
 function XiusUI:Hidden(value)
     if issecretvalue then
         local ok, secret = pcall(issecretvalue, value)
-        if ok and secret then
+        if ok then
+            if secret then
+                return true
+            end
+        elseif type(secret) == "string" and string.find(secret, "secret", 1, true) then
             return true
         end
     end
     if canaccessvalue then
-        local ok, allowed = pcall(canaccessvalue, value)
-        if ok and not allowed then
+        local ok, can = pcall(canaccessvalue, value)
+        if ok and not can then
+            return true
+        end
+        if not ok and type(can) == "string" and string.find(can, "secret", 1, true) then
             return true
         end
     end
     return false
 end
 
-function XiusUI:ReadableString(value)
-    if self:Hidden(value) or type(value) ~= "string" or value == "" then
-        return nil
+function XiusUI:ReadableString(value, fallback)
+    if self:Hidden(value) then
+        return fallback or ""
+    end
+    local ok, kind = pcall(type, value)
+    if not ok or kind ~= "string" then
+        return fallback or ""
     end
     return value
 end
 
 function XiusUI:ReadableNumber(value)
-    if self:Hidden(value) or type(value) ~= "number" then
+    if self:Hidden(value) then
+        return nil
+    end
+    local ok, kind = pcall(type, value)
+    if not ok or kind ~= "number" then
         return nil
     end
     return value
@@ -70,6 +86,10 @@ local function MoverDrag(entry, unlocked)
     if entry.onUnlockChanged then
         return
     end
+    if InCombatLockdown and InCombatLockdown() then
+        XiusCore.framesUnlockQueued = unlocked and true or false
+        return
+    end
     if not entry.dragReady then
         entry.dragReady = true
         if frame.SetClampedToScreen then
@@ -84,6 +104,9 @@ local function MoverDrag(entry, unlocked)
             end
         end)
         frame:SetScript("OnDragStop", function(self)
+            if InCombatLockdown and InCombatLockdown() then
+                return
+            end
             if self.StopMovingOrSizing then
                 self:StopMovingOrSizing()
             end
@@ -189,10 +212,15 @@ XiusUI.PAGE_ORDER = {
     { id = "Threat", label = "Threat Meter", icon = "Interface\\Icons\\Ability_Warrior_DefensiveStance" },
     { id = "XPRep", label = "XP & Rep", icon = "Interface\\Icons\\INV_Misc_Coin_01" },
     { id = "Marks", label = "Marks Bar", icon = "Interface\\Icons\\Ability_Hunter_MarkedForDeath" },
+    { id = "ItsDead", label = "It's Dead", icon = "Interface\\AddOns\\XiusItsDead\\icon" },
     { id = "QoL", label = "Quality of Life", icon = "Interface\\Icons\\INV_Misc_Wrench_01" },
     { id = "Graphics", label = "Max Graphics", icon = "Interface\\Icons\\INV_Misc_Gem_Pearl_03" },
+    { id = "Debug", label = "Debug", icon = "Interface\\Icons\\INV_Misc_PunchCards_Red" },
+    { id = "Usage", label = "Addon Usage", icon = "Interface\\Icons\\INV_Gizmo_01" },
+    { id = "GearSet", label = "Gear Set", icon = "Interface\\Icons\\INV_Chest_Plate_20" },
+    { id = "Instances", label = "Instances", icon = "Interface\\Icons\\INV_Misc_Map_01" },
     { id = "KillStreak", label = "Kill Streak", icon = "Interface\\Icons\\Ability_DualWield" },
-    { id = "SpellRanks", label = "Spell Ranks", icon = "Interface\\Icons\\INV_Misc_Book_09" },
+    { id = "SpellUpgrade", label = "Spell Upgrade", icon = "Interface\\Icons\\INV_Misc_Book_09" },
     { id = "LayerSwap", label = "Layer Swap", icon = "Interface\\AddOns\\XiusLayer\\Media\\logo" },
 }
 
@@ -280,6 +308,14 @@ function XiusUI:RegisterModule(name, moduleTable)
         return nil
     end
     if type(name) ~= "string" or name == "" then
+        return
+    end
+    -- Suite alignment: rename/reject retired satellite module ids.
+    if name == "SpellRanks" then
+        name = "SpellUpgrade"
+    end
+    -- Layer Swap (XiusLayer) stays allowed. Retired satellites stay blocked.
+    if name == "OpenFlightPath" or name == "XiusOpenFlightPath" or name == "QuestCollapser" then
         return
     end
     moduleTable = moduleTable or {}
@@ -419,6 +455,12 @@ function XiusUI:CoreDB()
     if type(XiusCoreDB.qol) ~= "table" then
         XiusCoreDB.qol = {}
     end
+    if XiusCoreDB.qol.saveChatHistory == nil then
+        XiusCoreDB.qol.saveChatHistory = true
+    end
+    if XiusCoreDB.qol.hideBlizzardPartyRaid == nil then
+        XiusCoreDB.qol.hideBlizzardPartyRaid = false
+    end
     coreReady = true
     return XiusCoreDB
 end
@@ -432,11 +474,35 @@ local LEGACY = {
 }
 
 function XiusUI:Migrate()
-    if type(XiusUIDB) ~= "table" then
-        XiusUIDB = {}
+    -- Always write the account-wide table on _G so it matches ## SavedVariables: XiusUIDB.
+    if type(_G.XiusUIDB) ~= "table" then
+        _G.XiusUIDB = {}
     end
+    XiusUIDB = _G.XiusUIDB
     if type(XiusUICharDB) ~= "table" then
         XiusUICharDB = {}
+    end
+
+    -- Account Gold: merge defaults only. Never replace accountGold or wipe
+    -- CharacterName-Realm keys already stored on disk. The AccountGold module
+    -- owns GetMoney timing (no 0c writes before PLAYER_MONEY) and key merges.
+    if type(XiusUIDB.accountGold) ~= "table" then
+        XiusUIDB.accountGold = {}
+    end
+    if type(XiusUIDB.accountGold.characters) ~= "table" then
+        XiusUIDB.accountGold.characters = {}
+    end
+    if XiusUIDB.accountGold.enabled == nil then
+        XiusUIDB.accountGold.enabled = true
+    end
+    if XiusUIDB.accountGold.showAllRealms == nil then
+        XiusUIDB.accountGold.showAllRealms = true
+    end
+    if XiusUIDB.accountGold.showLastNames == nil then
+        XiusUIDB.accountGold.showLastNames = true
+    end
+    if XiusUIDB.accountGold.hideZero == nil then
+        XiusUIDB.accountGold.hideZero = false
     end
 
     local imported = false
@@ -482,6 +548,20 @@ function XiusUI:Migrate()
     end
     if type(qol.inviteWords) ~= "string" or qol.inviteWords == "" then
         qol.inviteWords = "inv,invite,stax"
+    end
+    if qol.saveChatHistory == nil then
+        qol.saveChatHistory = true
+    end
+
+    -- Chat history ring buffers (ChatFrame1..N, Combat Log excluded at runtime).
+    if type(XiusUIDB.chatHistory) ~= "table" then
+        XiusUIDB.chatHistory = {}
+    end
+    if type(XiusUIDB.chatHistory.frames) ~= "table" then
+        XiusUIDB.chatHistory.frames = {}
+    end
+    if type(XiusUIDB.chatHistory.maxLines) ~= "number" or XiusUIDB.chatHistory.maxLines < 1 then
+        XiusUIDB.chatHistory.maxLines = 200
     end
 
     if type(XiusUICharDB.page) ~= "string" or XiusUICharDB.page == "Quest" then

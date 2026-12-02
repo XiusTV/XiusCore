@@ -2,7 +2,7 @@
 ## Title: |cffd4a85aXius|r |cffffffffCore|r
 ## Notes: Settings window and Quality of Life for the Xius addons. Type /xius
 ## Author: Xius
-## Version: 1.1.0
+## Version: 1.1.1
 ## Category: User Interface
 ## Group: XiusCore
 ## IconTexture: Interface\Icons\INV_Misc_Gear_01
@@ -16,14 +16,17 @@
 
 Libs/XiusUISettingsLib.lua
 Core/Init.lua
+Services.lua
 Core/Events.lua
 Core/Media.lua
 Core/Compat.lua
 Config/Options.lua
 Modules/QualityOfLife.lua
 Modules/QuestLogCollapse.lua
+Modules/ChatHistory.lua
 Modules/AccountGold.lua
 Modules/FlightMap.lua
 Modules/UnitTooltip.lua
+Modules/AddonUsage.lua
 Core/Minimap.lua
 Config/Builtin.lua

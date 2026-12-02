@@ -1,11 +1,10 @@
 local addonName, ns = ...
 
 --[[
-    Quest log collapse arrow.
-    Lives in Quality of Life (XiusCoreDB.qol.questLogCollapse).
-    The same button works on the default map and while OpenMap is loaded,
-    in windowed and fullscreen layouts. Protected map changes wait until
-    combat ends.
+    Built-in quest log collapse arrow (Quality of Life).
+    Lives in XiusCoreDB.qol.questLogCollapse.
+    Works on the default world-map quest list (and OpenMap when present).
+    All Show/Hide/SetShown work is deferred while InCombatLockdown().
 ]]
 
 local pairs = pairs
@@ -44,11 +43,17 @@ local function IsSecret(value)
     if value == nil then
         return false
     end
-    if issecretvalue and issecretvalue(value) then
-        return true
+    if issecretvalue then
+        local ok, secret = pcall(issecretvalue, value)
+        if not ok or secret == true then
+            return true
+        end
     end
-    if canaccessvalue and not canaccessvalue(value) then
-        return true
+    if canaccessvalue then
+        local ok, access = pcall(canaccessvalue, value)
+        if not ok or access == false then
+            return true
+        end
     end
     return false
 end
@@ -108,28 +113,6 @@ local function ArrowEnabled()
         return true
     end
     return db.questLogCollapse and true or false
-end
-
-local function StandaloneLoaded()
-    if C_AddOns and C_AddOns.IsAddOnLoaded then
-        local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusQuestCollapser")
-        if ok then
-            return loaded and true or false
-        end
-    end
-    if IsAddOnLoaded then
-        local ok, loaded = pcall(IsAddOnLoaded, "XiusQuestCollapser")
-        if ok then
-            return loaded and true or false
-        end
-    end
-    return false
-end
-
-local function SyncStandalone()
-    if type(XiusQuestCollapserDB) == "table" then
-        XiusQuestCollapserDB.enabled = ArrowEnabled()
-    end
 end
 
 local function OpenOptions()
@@ -332,8 +315,12 @@ local function HideStock(frame)
     if not frame.qlcHooked and frame.HookScript then
         frame.qlcHooked = true
         frame:HookScript("OnShow", function(self)
-            if ArrowEnabled() and not InCombat() then
-                self:Hide()
+            if ArrowEnabled() then
+                if InCombat() then
+                    combatQueued = true
+                else
+                    self:Hide()
+                end
             end
         end)
         stockHidden[#stockHidden + 1] = frame
@@ -436,16 +423,16 @@ Place = function(button, map)
     if not button or not map then
         return
     end
+    if InCombat() then
+        MarkDirty(button)
+        combatQueued = true
+        return
+    end
     if not ArrowEnabled() then
         button:Hide()
         button.pending = nil
         button.placedOpen = nil
         button.placedWidth = nil
-        return
-    end
-    if InCombat() then
-        MarkDirty(button)
-        combatQueued = true
         return
     end
     button.pending = nil
@@ -690,14 +677,6 @@ local function RestoreStockToggles()
 end
 
 TrySetup = function()
-    SyncStandalone()
-    if StandaloneLoaded() then
-        if btn then
-            btn:Hide()
-            btn.pending = nil
-        end
-        return
-    end
     if InCombat() then
         combatQueued = true
         MarkDirty(btn)
@@ -753,7 +732,7 @@ local function StartWatcher()
     local acc = WATCH_STEP
     watcher:Show()
     watcher:SetScript("OnUpdate", function(self, dt)
-        if btn or not ArrowEnabled() or StandaloneLoaded() then
+        if btn or not ArrowEnabled() then
             StopWatcher(self)
             return
         end
@@ -817,8 +796,7 @@ XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
     if IsSecret(name) then
         return
     end
-    if name == "Blizzard_WorldMap" or name == "OpenMap" or name == "XiusCore" or name == "XiusQuestCollapser" then
-        SyncStandalone()
+    if name == "Blizzard_WorldMap" or name == "OpenMap" or name == "XiusCore" then
         TrySetup()
     end
 end)
@@ -829,18 +807,29 @@ XiusUI:RegisterEvent("PLAYER_REGEN_ENABLED", function()
     end
 end)
 
+-- Debounce rapid quest-log / zone bursts through RefreshSoon (REFRESH_WAIT).
+XiusUI:RegisterEvent("QUEST_LOG_UPDATE", function()
+    if ArrowEnabled() then
+        RefreshSoon()
+    end
+end)
+
+XiusUI:RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
+    if ArrowEnabled() then
+        RefreshSoon()
+    end
+end)
+
 XiusUI:RegisterEvent("PLAYER_LOGIN", function()
-    SyncStandalone()
     BindSlash()
     TrySetup()
-    if not btn and ArrowEnabled() and not StandaloneLoaded() then
+    if not btn and ArrowEnabled() then
         StartWatcher()
     end
 end)
 
 if XiusUI and XiusUI.modules and XiusUI.modules.QoL then
     XiusUI.modules.QoL.ApplyQuestLog = function()
-        SyncStandalone()
         if InCombat() then
             combatQueued = true
             MarkDirty(btn)

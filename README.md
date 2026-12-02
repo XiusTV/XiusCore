@@ -1,110 +1,75 @@
 # Xius Core
 
-The settings and quality-of-life hub for the Xius addons on **modern World of Warcraft** and **World of Warcraft Forever**. One window holds Quality of Life, General, and every other Xius addon you have installed. Missing addons stay listed, with a link you can copy. The bag still shows only this character's gold. Hover the coins to see the rest of the account.
+**Xius Core** is the modular foundation hub and Quality of Life toolkit for the **Xius AddOn Suite** in **World of Warcraft: Forever** and **Retail**.
 
-The window is meant to blend with the default UI.
+All modular **Xius** addons plug directly into **Xius Core**'s centralized settings window, global frame mover system, profile manager, and shared combat-safe services—while keeping every module lightweight, fast, and optional.
 
-## Features
+---
 
-### One settings window
+## Compatibility
 
-- **Open it anywhere:** `/xius`, `/xiuscore`, or the minimap button.
-- **Sidebar:** Threat Meter, XP & Rep, Marks Bar, Quality of Life, Flight Map, Tooltip, Max Graphics, Kill Streak, Spell Ranks, Layer Swap, and General.
-- **Installed addons** are highlighted in the sidebar and open their own settings page.
-- **Addons that are not installed** stay in the list in gray. Click one for a short description and a CurseForge link. Select URL highlights it so you can copy it.
+* **World of Warcraft: Forever**
+* **World of Warcraft: Retail**
 
-### Quality of Life
+---
 
-- **Vendors:** Faster loot, sell gray items, and auto repair with your gold or the guild bank.
-- **Training:** A Train All button at class and profession trainers.
-- **Quests and travel:** Optional auto-accept and turn-in, summons, a summon sound, non-combat resurrection, and skip on the cinematic confirmation.
-- **Group and social:** Whisper invites from keywords you choose, friend and guild invites, and declines for stranger duels, pet duels, and guild invites.
-- **Combat and interface:** Auto-release in battlegrounds, quest levels, the quest log collapse arrow, stand and dismount, easy item destroy, hidden error text, a hidden talking head, muted mount emotes, class-colored name backgrounds, and durability on the character sheet.
+## Core Features
 
-### Flight Map
+* **Unified Settings Workspace (`/xius`):** Movable, resizable, live-searchable dark-mode configuration window that automatically organizes every installed **Xius** addon in one place.
+* **Global Frame Mover & Unlock Mode:** Unlock, drag, and position every registered **Xius** HUD element across your screen with a single toggle (`Right-Click` the minimap icon, `/xius unlock`, or click **Unlock Frames**). Automatically re-locks when the window closes.
+* **Profile Management:** Instant switching between **Global** (account-wide) and **Per-Character** profiles across the suite.
+* **Account-Wide Gold Tracking:** Hover the bag coin display (or run `/xius gold`) to see class-colored gold totals across every character and realm, sorted richest first, with an account total.
+* **Enhanced Player Tooltips:** Displays `<Guild Name>` and optional guild rank on player tooltips with custom colors for your guild and other guilds, including throttled background lookups for out-of-range group members.
+* **Persistent Chat History:** Saves up to 200 lines per chat window (excluding the Combat Log) across reloads and relogs with clickable item, spell, and trade links preserved.
+* **Built-In Addon Usage Profiler:** Live, on-demand memory and CPU table (with search, Xius-suite filter, sorting, garbage collection, and optional Top 15 Game Menu tooltip) that uses zero resources when closed.
+* **Opt-In Quality of Life Toolkit:**
+  * **Loot & Vendors:** Faster auto-loot (hold `Shift` to bypass), automatic gray-item selling, and automatic repair (personal gold or guild bank first).
+  * **Training & Quests:** One-click **Train All** button on class and profession trainers, quest log collapse arrow on the World Map seam, difficulty-colored quest levels, and optional auto-accept/turn-in quests, summons, non-combat resurrections, and cinematic skip confirmations.
+  * **Social & Group:** Per-character persistent default group role (Tank / Healer / Damage), whisper-keyword auto-invite (with automatic raid conversion above 5 players), friend/guild auto-accept, stranger duel/pet-duel/guild-invite blocking, and battleground auto-release.
+  * **Interface & Combat:** Hide default Blizzard Party & Raid frames (leaving Player, Target, and Focus frames untouched), class-colored unit frame name backgrounds, character-sheet durability readout with repair-cost tooltip, auto-stand/dismount, easy item destroy (`DELETE` auto-fill), red error text hiding, and mount/train emote muting.
+* **Combat-Safe & Secret-Value Guarded:** Built with combat-lockdown deferral queues and secret-value protection so UI operations never cause errors or action blocks in combat.
 
-- High-detail continent and zone art on the flight master map.
-- Smooth zoom and pan, with zone level ranges and cursor coordinates.
-- Works on the Forever taxi map and the retail flight map.
+---
 
-### Tooltip
+## Slash Commands & Controls
 
-- Shows a player's guild under their name on the unit tooltip.
-- Optional guild rank, with separate colors for your guild and other guilds.
+| Action | Command / Input |
+| :--- | :--- |
+| Open / Toggle Settings Window | `/xius` or `Left-Click` Minimap Icon |
+| Toggle Frame Movers | `/xius unlock` or `Right-Click` Minimap Icon |
+| Lock All Frames | `/xius lock` |
+| Open Xius Instances *(if loaded)* | `Middle-Click` Minimap Icon |
+| Move Minimap Icon | `Drag` Minimap Icon |
+| Print Account Gold Breakdown | `/xius gold` |
+| Open Any Module Page Directly | `/xius <module>` *(e.g. `qol`, `tooltip`, `usage`, `gear`, `threat`, `xxp`, `xmark`, `xdead`, `xinst`, `xkill`, `xspell`, `xlayer`, `xgfx`, `xbug`)* |
 
-### Account gold
+---
 
-- **Bag coins stay as they are.** The backpack still shows this character's gold in the normal Blizzard coins.
-- **Hover the coins** for an account list: class-colored names, this character tagged You, richest first, your realm first, then a gold line and the account total.
-- **General settings** turn the tooltip on or off, limit it to this realm, hide characters with no gold, or prune old characters.
-- Account gold is stored in the shared `XiusUIDB` table so Forever realm shards stay merged cleanly.
+## The Xius AddOn Suite
 
-### General
+Install only the modules you want—every addon integrates seamlessly into **Xius Core**:
 
-- **Minimap button:** Left-click opens the window. Right-click unlocks or locks movable frames. Drag moves the icon.
-- **Reset Window** puts the window back in the middle of the screen.
-- **Unlock Frames** in the window header does the same thing as right-clicking the minimap button.
-- Smoked-glass settings window styled after Blizzard Options.
+| AddOn | Command | Description | Links |
+| :--- | :--- | :--- | :--- |
+| **Xius Core** | `/xius` | Central settings hub, global frame mover, profiles & QoL toolkit | [CurseForge](https://www.curseforge.com/wow/addons/xius-core) \| [GitHub](https://github.com/XiusTV/XiusCore) |
+| **Xius Gear Set** | `/xgear` | Equipment sets, slot flyouts, mount/zone/spec auto-swaps & trinket queue | [CurseForge](https://www.curseforge.com/wow/addons/xius-gear-set/) \| [GitHub](https://github.com/XiusTV/XiusGearSet) |
+| **Xius Instances** | `/xinst` | Dungeon & raid maps, boss pins, routes, quests & live location tracking | [CurseForge](https://www.curseforge.com/wow/addons/xius-instances/) \| [GitHub](https://github.com/XiusTV/XiusInstances) |
+| **Xius It's Dead** | `/xdead` | Active DoT lethal-threshold prediction, bar overlays & portrait kill markers | [CurseForge](https://www.curseforge.com/wow/addons/xius-its-dead/) \| [GitHub](https://github.com/XiusTV/XiusItsDead) |
+| **Xius Kill Streak** | `/xkill` | Ten-tier escalating kill streak announcer, banner & audio callouts | [CurseForge](https://www.curseforge.com/wow/addons/xius-kill-streak) \| [GitHub](https://github.com/XiusTV/XiusKillStreak) |
+| **Xius Layer Swap** | `/xlayer` | Zone layer detection, layer-hop requests & automated swap hosting | [CurseForge](https://www.curseforge.com/wow/addons/xius-layer-swap/) \| [GitHub](https://github.com/XiusTV/XiusLayerSwap) |
+| **Xius Marks Bar** | `/xmark` | Compact raid target marker bar, pull timers, checks & radial wheels | [CurseForge](https://www.curseforge.com/wow/addons/xius-marks-bar) \| [GitHub](https://github.com/XiusTV/XiusMarksBar) |
+| **Xius Max Graphics** | `/xgfx` | Granular graphics presets, screen tints & gather/loot sparkles | [CurseForge](https://www.curseforge.com/wow/addons/xius-max-graphics) \| [GitHub](https://github.com/XiusTV/XiusMaxGFX) |
+| **Xius Spell Ranks** | `/xspell` | Outdated action-bar spell rank scanner & one-click upgrade review | [CurseForge](https://www.curseforge.com/wow/addons/xius-spell-upgrade) \| [GitHub](https://github.com/XiusTV/XiusSpellUpgrade) |
+| **Xius Threat Meter** | `/xthreat` | Live combat threat meter, aggro alerts & out-of-combat ability estimator | [CurseForge](https://www.curseforge.com/wow/addons/xius-threat-meter) \| [GitHub](https://github.com/XiusTV/XiusThreatMeter) |
+| **Xius XP/Rep Tracker** | `/xxp` | HUD XP/reputation card, quest-log predictions & session telemetry | [CurseForge](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker) \| [GitHub](https://github.com/XiusTV/XiusXPTracker) |
+| **Xius Debug** | `/xbug` | Clean Lua error, secret-value & combat-taint capture viewer | [CurseForge](https://www.curseforge.com/wow/addons/xius-debug) \| [GitHub](https://github.com/XiusTV/XiusDebug) |
 
-## Controls & Slash Commands
+---
 
-| Command / Input | Action |
-| --- | --- |
-| `/xius` or `/xiuscore` | Open or close the window |
-| `/xius config` or `/xius options` | Open or close the window |
-| `/xius qol` | Open Quality of Life |
-| `/xius general` | Open General |
-| `/xius threat` | Open Threat Meter |
-| `/xius xp` | Open XP & Rep |
-| `/xius marks` | Open Marks Bar |
-| `/xius quest` | Open Quality of Life |
-| `/xius graphics` | Open Max Graphics |
-| `/xius streak` | Open Kill Streak |
-| `/xius unlock` | Unlock or lock movable frames |
-| `/xius help` | List the commands |
-| Left-click the minimap button | Open or close the window |
-| Right-click the minimap button | Unlock or lock movable frames |
-| Drag the minimap button | Move the icon |
-| Hover bag coins | Show account gold |
+## Author & Links
 
-## Configuration
+* **Author:** Xius
+* **GitHub:** [github.com/XiusTV](https://github.com/XiusTV)
+* **Twitch:** [twitch.tv/xiustv](https://www.twitch.tv/xiustv)
 
-Open the window with `/xius`, `/xiuscore`, or the minimap button.
-
-- **Quality of Life:** Vendor, training, quest, social, and combat helpers. Each one has its own checkbox.
-- **General:** Minimap button, chat notices, Reset Window, and the account gold tooltip.
-- **Other Xius addons:** Their pages appear here when that addon is enabled.
-
-Quality of Life, the window, the minimap button, and account gold are saved for the account.
-
-## More From Xius
-
-### Xius Threat Meter - [GitHub](https://github.com/XiusTV/XiusThreatMeter) · [CurseForge](https://www.curseforge.com/wow/addons/xius-threat-meter)
-
-A threat meter. Shows who is on the enemy's threat table, how much threat each player and pet has, and warns you before you pull aggro.
-
-### Xius XP & Reputation Tracker - [GitHub](https://github.com/XiusTV/XiusXPTracker) · [CurseForge](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker)
-
-A HUD card for level, XP, rested XP, watched faction, session rates, gold, and time-to-level.
-
-### Xius Marks Bar - [GitHub](https://github.com/XiusTV/XiusMarksBar) · [CurseForge](https://www.curseforge.com/wow/addons/xius-marks-bar)
-
-A raid marking bar. Click the flag for world markers or the star for target markers. Includes 5 / 10 / 20 pull timers, ready check, and role check.
-
-### Xius Max Graphics - [GitHub](https://github.com/XiusTV/XiusMaxGFX) · [CurseForge](https://www.curseforge.com/wow/addons/xius-max-graphics)
-
-Graphics presets for Forever and retail. Ultimate, Balance, and Defaults raise view distance, grass, shadows, water, and image clarity, with optional loot and gathering sparkles.
-
-### Xius Kill Streak - [GitHub](https://github.com/XiusTV/XiusKillStreak) · [CurseForge](https://www.curseforge.com/wow/addons/xius-kill-streak)
-
-A ten-tier kill streak announcer for mobs and enemy players. Each tier shows a banner, plays a call, and keeps a counter for the streak and the time left.
-
-Their settings open from this window.
-
-## License
-
-Released under the [GNU General Public License v2.0](LICENSE).
-
-## Development & AI Disclosure
-
-This addon was built and refactored with the assistance of AI development tools (Cursor / LLMs) for code generation, UI layout structure, and the settings window, with manual architecture, in-game verification, and maintenance by Xius.
+*Built with AI-assisted development workflows.*

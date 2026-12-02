@@ -1,8 +1,10 @@
 local addonName, ns = ...
 
 --[[
-    Round minimap button. Left-click opens options. Right-click toggles movers.
-    Middle-click toggles Layer Swap. The angle is saved on XiusCoreDB.minimapAngle.
+    Round minimap button.
+    Left-click opens settings. Right-click toggles frame movers.
+    Middle-click toggles Xius Instances when that addon is loaded.
+    Drag moves the icon. Angle lives on XiusCoreDB.minimapAngle.
 ]]
 
 local type = type
@@ -31,8 +33,9 @@ end
 
 local function Radius()
     if Minimap and Minimap.GetWidth then
-        local width = Minimap:GetWidth()
-        if type(width) == "number" and width > 0 then
+        local ok, rawWidth = pcall(Minimap.GetWidth, Minimap)
+        local width = ok and XiusCore:ReadableNumber(rawWidth) or nil
+        if width and width > 0 then
             return (width / 2) + 10
         end
     end
@@ -69,16 +72,29 @@ local function Shown()
     return true
 end
 
+local function InstancesLoaded()
+    if not (C_AddOns and C_AddOns.IsAddOnLoaded) then
+        return false
+    end
+    local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusInstances")
+    if not ok or (XiusCore and XiusCore.Hidden and XiusCore:Hidden(loaded)) then
+        return false
+    end
+    return loaded == true
+end
+
 local function ShowTip(owner)
     if not GameTooltip or not owner then
         return
     end
     local accent = Media.accent
     GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
-    GameTooltip:SetText("Xius UI", accent[1], accent[2], accent[3])
+    GameTooltip:SetText("Xius Core", accent[1], accent[2], accent[3])
     GameTooltip:AddLine("Left-Click: Open Settings", 1, 1, 1)
     GameTooltip:AddLine("Right-Click: Toggle Frame Movers", 1, 1, 1)
-    GameTooltip:AddLine("Middle-Click: Toggle Layer Swap", 1, 1, 1)
+    if InstancesLoaded() then
+        GameTooltip:AddLine("Middle-Click: Open Xius Instances", 1, 1, 1)
+    end
     GameTooltip:AddLine("Drag: Move Minimap Icon", 0.8, 0.8, 0.8)
     GameTooltip:Show()
 end
@@ -100,18 +116,37 @@ local function ToggleMovers()
     end
 end
 
-local function ToggleLayerSwap()
-    local layer = _G.XiusLayerSwap
-    if layer and layer.togglePanel then
-        layer.togglePanel()
+local function OpenSettings()
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.Toggle then
+        lib:Toggle()
+    elseif XiusUI.ToggleOptions then
+        XiusUI:ToggleOptions()
+    end
+end
+
+local function OpenInstances()
+    if not InstancesLoaded() then
+        if XiusUI and XiusUI.Print then
+            XiusUI:Print("Xius Instances is not loaded.", true)
+        end
         return
     end
-    if SlashCmdList and SlashCmdList.XIUSLAYER then
-        SlashCmdList.XIUSLAYER("")
+    local xi = _G.XiusInstances
+    if xi and type(xi.ToggleMap) == "function" then
+        pcall(xi.ToggleMap, xi)
+        return
+    end
+    if type(_G.XiusInstances_ToggleMap) == "function" then
+        pcall(_G.XiusInstances_ToggleMap)
+        return
+    end
+    if SlashCmdList and type(SlashCmdList.XIUSINSTANCES) == "function" then
+        pcall(SlashCmdList.XIUSINSTANCES, "")
         return
     end
     if XiusUI and XiusUI.Print then
-        XiusUI:Print("Xius Layer Swap is not loaded.", true)
+        XiusUI:Print("Xius Instances is not loaded.", true)
     end
 end
 
@@ -125,12 +160,20 @@ local function DragUpdate(self)
         placePending = true
         return
     end
-    local mx, my = GetCursorPosition()
-    local scale = Minimap:GetEffectiveScale()
+    local okCur, rawMx, rawMy = pcall(GetCursorPosition)
+    local mx = okCur and XiusCore:ReadableNumber(rawMx) or nil
+    local my = okCur and XiusCore:ReadableNumber(rawMy) or nil
+    if not mx or not my then
+        return
+    end
+    local okSc, rawScale = pcall(Minimap.GetEffectiveScale, Minimap)
+    local scale = okSc and XiusCore:ReadableNumber(rawScale) or nil
     if scale and scale > 0 then
         mx, my = mx / scale, my / scale
     end
-    local cx, cy = Minimap:GetCenter()
+    local okC, rawCx, rawCy = pcall(Minimap.GetCenter, Minimap)
+    local cx = okC and XiusCore:ReadableNumber(rawCx) or nil
+    local cy = okC and XiusCore:ReadableNumber(rawCy) or nil
     if not cx or not cy then
         return
     end
@@ -239,17 +282,16 @@ local function CreateButton()
         if mouseButton == "RightButton" then
             ToggleMovers()
         elseif mouseButton == "MiddleButton" then
-            ToggleLayerSwap()
+            OpenInstances()
         else
-            local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
-            if lib and lib.Toggle then
-                lib:Toggle()
-            elseif XiusUI.ToggleOptions then
-                XiusUI:ToggleOptions()
-            end
+            OpenSettings()
         end
     end)
     button:SetScript("OnDragStart", function(self)
+        if InFight() then
+            placePending = true
+            return
+        end
         icon:ClearAllPoints()
         icon:SetPoint("TOPLEFT", button, "TOPLEFT", 7, -6)
         self.dragging = true
@@ -259,6 +301,13 @@ local function CreateButton()
     button:SetScript("OnDragStop", function(self)
         self.dragging = false
         self:SetScript("OnUpdate", nil)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function()
+                self.dragged = false
+            end)
+        else
+            self.dragged = false
+        end
     end)
 
     XiusUI:RefreshMinimapButton()
@@ -266,7 +315,11 @@ end
 
 XiusUI:RegisterEvent("PLAYER_REGEN_ENABLED", function()
     if placePending then
-        XiusUI:RefreshMinimapButton()
+        if not button then
+            CreateButton()
+        else
+            XiusUI:RefreshMinimapButton()
+        end
     end
 end)
 
@@ -278,21 +331,20 @@ XiusUI:RegisterEvent("PLAYER_LOGIN", function()
     if type(db) == "table" and type(db.minimapAngle) ~= "number" then
         db.minimapAngle = 210
     end
-    CreateButton()
+    if InFight() then
+        placePending = true
+    else
+        CreateButton()
+    end
 end)
 
 function XiusUI_OnAddonCompartmentClick(_, mouseButton)
     if mouseButton == "RightButton" then
         ToggleMovers()
     elseif mouseButton == "MiddleButton" then
-        ToggleLayerSwap()
+        OpenInstances()
     else
-        local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
-        if lib and lib.Toggle then
-            lib:Toggle()
-        elseif XiusUI.ToggleOptions then
-            XiusUI:ToggleOptions()
-        end
+        OpenSettings()
     end
 end
 

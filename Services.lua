@@ -1,0 +1,2128 @@
+local addonName, ns = ...
+
+--[[
+    Lazy on-demand service bus for the Xius addons.
+    Interface 16001 (WoW Forever) with retail C_ APIs.
+
+    Nothing in this file creates a frame, cache, or timer until an addon
+    calls XiusCore:UseService(name) or XiusCore:AddItemTooltipHandler.
+
+    Public:
+      XiusCore:RegisterService(name, factoryFn)
+      XiusCore:UseService(name)
+      XiusCore:RegisterCallback(event, owner, fn)   -- fn(owner, ...)
+      XiusCore:UnregisterCallback(event, owner)
+      XiusCore:FireCallback(event, ...)
+      XiusCore:AddItemTooltipHandler(id, priority, fn)
+      XiusCore:AddUnitTooltipHandler(id, priority, fn)
+      XiusCore:AddSpellTooltipHandler(id, priority, fn)
+      XiusCore:RemoveItemTooltipHandler(id)
+      XiusCore:RemoveUnitTooltipHandler(id)
+      XiusCore:RemoveSpellTooltipHandler(id)
+
+    Built-in services (dormant until UseService):
+      ItemScanner, InventoryCache, SpecTracker, TooltipBus,
+      SecretValue, CombatGate, ZoneBus
+]]
+
+local S = {}
+ns.Svc = S
+S.addon = addonName
+
+local type = type
+local pairs = pairs
+local pcall = pcall
+local tostring = tostring
+local tonumber = tonumber
+local next = next
+local format = string.format
+local floor = math.floor
+local sort = table.sort
+local concat = table.concat
+local remove = table.remove
+
+XiusUI = XiusUI or {}
+XiusCore = XiusUI
+
+S.CAPS = {
+    defense = 440,
+    hit = 8,
+    expertiseSoft = 6.5,
+    expertiseHard = 14,
+    expPerPct = 3.9423,
+}
+
+---------------------------------------------------------------------------
+-- Small value helpers (secret-safe on retail builds that mark values)
+---------------------------------------------------------------------------
+
+function S.Hidden(value)
+    if issecretvalue then
+        local ok, secret = pcall(issecretvalue, value)
+        if ok then
+            if secret then
+                return true
+            end
+        elseif type(secret) == "string" and string.find(secret, "secret", 1, true) then
+            return true
+        end
+    end
+    if canaccessvalue then
+        local ok, can = pcall(canaccessvalue, value)
+        if ok and not can then
+            return true
+        end
+        if not ok and type(can) == "string" and string.find(can, "secret", 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+function S.Num(value)
+    if S.Hidden(value) then
+        return nil
+    end
+    local ok, kind = pcall(type, value)
+    if not ok then
+        return nil
+    end
+    if kind == "number" then
+        return value
+    end
+    if kind ~= "string" then
+        return nil
+    end
+    local nOk, n = pcall(tonumber, value)
+    if not nOk then
+        return nil
+    end
+    return n
+end
+
+function S.Str(value)
+    if S.Hidden(value) then
+        return nil
+    end
+    local ok, kind = pcall(type, value)
+    if not ok or kind ~= "string" then
+        return nil
+    end
+    if value == "" then
+        return nil
+    end
+    return value
+end
+
+function S.Wipe(target)
+    if type(target) ~= "table" then
+        return target
+    end
+    if wipe then
+        return wipe(target)
+    end
+    for key in pairs(target) do
+        target[key] = nil
+    end
+    return target
+end
+
+function S.After(delay, fn)
+    if C_Timer and C_Timer.After then
+        C_Timer.After(delay, fn)
+        return
+    end
+    local wait = CreateFrame("Frame")
+    local elapsed = 0
+    wait:SetScript("OnUpdate", function(frame, dt)
+        elapsed = elapsed + (dt or 0)
+        if elapsed >= delay then
+            frame:SetScript("OnUpdate", nil)
+            frame:Hide()
+            fn()
+        end
+    end)
+end
+
+function S.Register(frame, events)
+    for i = 1, #events do
+        pcall(frame.RegisterEvent, frame, events[i])
+    end
+end
+
+function S.Gap(current, cap)
+    local gap = (cap or 0) - (current or 0)
+    if gap < 0 then
+        return 0
+    end
+    return gap
+end
+
+function S.ItemID(link)
+    link = S.Str(link)
+    if not link then
+        return nil
+    end
+    return tonumber(link:match("item:(%d+)"))
+end
+
+function S.Clean(value)
+    local text = S.Str(value)
+    if not text then
+        return nil
+    end
+    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|C%x%x%x%x%x%x%x%x", ""):gsub("|R", "")
+    text = text:gsub("^%s+", ""):gsub("%s+$", "")
+    if text == "" then
+        return nil
+    end
+    return text
+end
+
+function S.Merge(out, key, amount)
+    amount = S.Num(amount)
+    if type(key) ~= "string" or not amount or amount == 0 then
+        return
+    end
+    out[key] = (out[key] or 0) + amount
+end
+
+function S.Alias(out, left, right)
+    if out[left] == nil and out[right] ~= nil then
+        out[left] = out[right]
+    elseif out[right] == nil and out[left] ~= nil then
+        out[right] = out[left]
+    end
+end
+
+---------------------------------------------------------------------------
+-- Service registry + callback bus (no frames)
+---------------------------------------------------------------------------
+
+function XiusCore:RegisterService(name, factoryFn)
+    if type(name) ~= "string" or name == "" or type(factoryFn) ~= "function" then
+        return false
+    end
+    self._serviceRegistry = self._serviceRegistry or {}
+    local entry = self._serviceRegistry[name]
+    if entry and type(entry.instance) == "table" then
+        return false
+    end
+    self._serviceRegistry[name] = {
+        factory = factoryFn,
+        instance = nil,
+    }
+    return true
+end
+
+function XiusCore:UseService(name)
+    local registry = self._serviceRegistry
+    local entry = registry and registry[name]
+    if not entry then
+        return nil
+    end
+    if entry.instance == false then
+        return nil
+    end
+    if type(entry.instance) == "table" then
+        return entry.instance
+    end
+    if entry.busy then
+        return nil
+    end
+    entry.busy = true
+    local ok, inst = pcall(entry.factory)
+    entry.busy = false
+    if not ok or type(inst) ~= "table" then
+        entry.instance = false
+        if self.Print then
+            self:Print("Service " .. name .. " did not start: " .. tostring(inst), true)
+        end
+        return nil
+    end
+    inst.name = name
+    entry.instance = inst
+    return inst
+end
+
+function XiusCore:RegisterCallback(event, owner, fn)
+    if type(event) ~= "string" or event == "" or owner == nil or type(fn) ~= "function" then
+        return false
+    end
+    self._callbacks = self._callbacks or {}
+    local bucket = self._callbacks[event]
+    if not bucket then
+        bucket = {}
+        self._callbacks[event] = bucket
+    end
+    for i = 1, #bucket do
+        if bucket[i].owner == owner then
+            bucket[i].fn = fn
+            bucket[i].broke = nil
+            return true
+        end
+    end
+    bucket[#bucket + 1] = { owner = owner, fn = fn }
+    return true
+end
+
+function XiusCore:UnregisterCallback(event, owner)
+    local bucket = self._callbacks and self._callbacks[event]
+    if not bucket then
+        return
+    end
+    for i = #bucket, 1, -1 do
+        if bucket[i].owner == owner then
+            remove(bucket, i)
+        end
+    end
+    if #bucket == 0 then
+        self._callbacks[event] = nil
+    end
+end
+
+function XiusCore:FireCallback(event, ...)
+    local bucket = self._callbacks and self._callbacks[event]
+    if not bucket then
+        return
+    end
+    local copy = {}
+    for i = 1, #bucket do
+        copy[i] = bucket[i]
+    end
+    for i = 1, #copy do
+        local row = copy[i]
+        if row.fn then
+            local ok, err = pcall(row.fn, row.owner, ...)
+            if not ok and not row.broke then
+                row.broke = true
+                if self.Print then
+                    self:Print(tostring(event) .. ": " .. tostring(err), true)
+                end
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- ItemScanner — tooltip + C_Item.GetItemStats, cached by item link
+---------------------------------------------------------------------------
+
+function S.EnsureLabels()
+    if S.statLabels then
+        return S.statLabels
+    end
+    local keys = {
+        "ITEM_MOD_STRENGTH_SHORT",
+        "ITEM_MOD_AGILITY_SHORT",
+        "ITEM_MOD_STAMINA_SHORT",
+        "ITEM_MOD_INTELLECT_SHORT",
+        "ITEM_MOD_SPIRIT_SHORT",
+        "ITEM_MOD_ATTACK_POWER_SHORT",
+        "ITEM_MOD_MELEE_ATTACK_POWER_SHORT",
+        "ITEM_MOD_RANGED_ATTACK_POWER_SHORT",
+        "ITEM_MOD_FERAL_ATTACK_POWER_SHORT",
+        "ITEM_MOD_SPELL_POWER_SHORT",
+        "ITEM_MOD_SPELL_DAMAGE_DONE_SHORT",
+        "ITEM_MOD_SPELL_HEALING_DONE_SHORT",
+        "ITEM_MOD_CRIT_RATING_SHORT",
+        "ITEM_MOD_HIT_RATING_SHORT",
+        "ITEM_MOD_HASTE_RATING_SHORT",
+        "ITEM_MOD_EXPERTISE_RATING_SHORT",
+        "ITEM_MOD_DEFENSE_SKILL_RATING_SHORT",
+        "ITEM_MOD_DODGE_RATING_SHORT",
+        "ITEM_MOD_PARRY_RATING_SHORT",
+        "ITEM_MOD_BLOCK_RATING_SHORT",
+        "ITEM_MOD_BLOCK_VALUE_SHORT",
+        "ITEM_MOD_ARMOR_PENETRATION_RATING_SHORT",
+        "ITEM_MOD_SPELL_PENETRATION_SHORT",
+        "ITEM_MOD_MANA_REGENERATION_SHORT",
+        "ITEM_MOD_POWER_REGEN0_SHORT",
+        "ITEM_MOD_HEALTH_REGEN",
+        "ITEM_MOD_HEALTH_SHORT",
+        "ITEM_MOD_MANA_SHORT",
+        "ITEM_MOD_EXTRA_ARMOR_SHORT",
+        "ITEM_MOD_DAMAGE_PER_SECOND_SHORT",
+        "RESISTANCE0_NAME",
+        "RESISTANCE1_NAME",
+        "RESISTANCE2_NAME",
+        "RESISTANCE3_NAME",
+        "RESISTANCE4_NAME",
+        "RESISTANCE5_NAME",
+        "RESISTANCE6_NAME",
+    }
+    local map = {}
+    for i = 1, #keys do
+        local key = keys[i]
+        local label = S.Str(_G[key])
+        if label then
+            local lower = label:lower()
+            map[lower] = key
+            map[lower:gsub(":%s*$", "")] = key
+        end
+    end
+    if not map.armor then map.armor = "RESISTANCE0_NAME" end
+    if not map.strength then map.strength = "ITEM_MOD_STRENGTH_SHORT" end
+    if not map.agility then map.agility = "ITEM_MOD_AGILITY_SHORT" end
+    if not map.stamina then map.stamina = "ITEM_MOD_STAMINA_SHORT" end
+    if not map.intellect then map.intellect = "ITEM_MOD_INTELLECT_SHORT" end
+    if not map.spirit then map.spirit = "ITEM_MOD_SPIRIT_SHORT" end
+    if not map["attack power"] then map["attack power"] = "ITEM_MOD_ATTACK_POWER_SHORT" end
+    if not map["feral attack power"] then map["feral attack power"] = "ITEM_MOD_FERAL_ATTACK_POWER_SHORT" end
+    if not map["spell power"] then map["spell power"] = "ITEM_MOD_SPELL_POWER_SHORT" end
+    if not map["shadow resistance"] then map["shadow resistance"] = "RESISTANCE5_NAME" end
+    if not map["fire resistance"] then map["fire resistance"] = "RESISTANCE2_NAME" end
+    if not map["nature resistance"] then map["nature resistance"] = "RESISTANCE3_NAME" end
+    if not map["frost resistance"] then map["frost resistance"] = "RESISTANCE4_NAME" end
+    if not map["arcane resistance"] then map["arcane resistance"] = "RESISTANCE6_NAME" end
+    if not map["holy resistance"] then map["holy resistance"] = "RESISTANCE1_NAME" end
+    S.statLabels = map
+    return map
+end
+
+function S.EnsureRules()
+    if S.greenRules then
+        return S.greenRules
+    end
+    local HP5 = "ITEM_MOD_HEALTH_REGEN"
+    local MP5 = "ITEM_MOD_POWER_REGEN0_SHORT"
+    local AP = "ITEM_MOD_ATTACK_POWER_SHORT"
+    local FAP = "ITEM_MOD_FERAL_ATTACK_POWER_SHORT"
+    local SP = "ITEM_MOD_SPELL_POWER_SHORT"
+    local SPDMG = "ITEM_MOD_SPELL_DAMAGE_DONE_SHORT"
+    local HEAL = "ITEM_MOD_SPELL_HEALING_DONE_SHORT"
+    local DEF = "ITEM_MOD_DEFENSE_SKILL_RATING_SHORT"
+    local BLOCKVAL = "ITEM_MOD_BLOCK_VALUE_SHORT"
+    local HIT = "XIUS_HIT_PCT"
+    local CRIT = "XIUS_CRIT_PCT"
+    local SPELLHIT = "XIUS_SPELL_HIT_PCT"
+    local SPELLCRIT = "XIUS_SPELL_CRIT_PCT"
+    local HASTE = "XIUS_HASTE_PCT"
+    local DODGE = "XIUS_DODGE_PCT"
+    local PARRY = "XIUS_PARRY_PCT"
+    local BLOCK = "XIUS_BLOCK_PCT"
+    local THORNS = "XIUS_THORNS"
+    local MOVE = "XIUS_MOVEMENT_SPEED"
+    local PROC = "XIUS_PROC_DAMAGE"
+    S.greenRules = {
+        { "(%d+) health.-every 5", HP5 },
+        { "(%d+) health.-per 5", HP5 },
+        { "(%d+) mana.-every 5", MP5 },
+        { "(%d+) mana.-per 5", MP5 },
+        { "increases attack power by (%d+)", AP },
+        { "increases your attack power by (%d+)", AP },
+        { "%+(%d+) attack power", AP },
+        { "increases feral attack power by (%d+)", FAP },
+        { "increases your feral attack power by (%d+)", FAP },
+        { "increases damage and healing done by magical spells and effects by up to (%d+)", SP, "both" },
+        { "improves your spell power by (%d+)", SP },
+        { "increases healing done by spells and effects by up to (%d+)", HEAL },
+        { "increases damage done by .- spells and effects by up to (%d+)", SPDMG },
+        { "increases spell damage by up to (%d+)", SPDMG },
+        { "improves your chance to hit by (%d+)%%", HIT },
+        { "increases your chance to hit by (%d+)%%", HIT },
+        { "improves your chance to get a critical strike by (%d+)%%", CRIT },
+        { "increases your critical strike chance by (%d+)%%", CRIT },
+        { "improves your chance to hit with spells by (%d+)%%", SPELLHIT },
+        { "improves your chance to get a critical strike with spells by (%d+)%%", SPELLCRIT },
+        { "increases your attack speed by (%d+)%%", HASTE },
+        { "increases your haste by (%d+)%%", HASTE },
+        { "increases your hit rating by (%d+)", "ITEM_MOD_HIT_RATING_SHORT" },
+        { "increases your critical strike rating by (%d+)", "ITEM_MOD_CRIT_RATING_SHORT" },
+        { "increases your haste rating by (%d+)", "ITEM_MOD_HASTE_RATING_SHORT" },
+        { "increases your expertise rating by (%d+)", "ITEM_MOD_EXPERTISE_RATING_SHORT" },
+        { "increases expertise rating by (%d+)", "ITEM_MOD_EXPERTISE_RATING_SHORT" },
+        { "increased defense %+(%d+)", DEF },
+        { "increases defense by (%d+)", DEF },
+        { "increases your defense skill by (%d+)", DEF },
+        { "increases your chance to dodge an attack by (%d+)%%", DODGE },
+        { "increases your chance to parry an attack by (%d+)%%", PARRY },
+        { "increases your chance to block attacks with a shield by (%d+)%%", BLOCK },
+        { "increases the block value of your shield by (%d+)", BLOCKVAL },
+        { "increases your dodge rating by (%d+)", "ITEM_MOD_DODGE_RATING_SHORT" },
+        { "increases your parry rating by (%d+)", "ITEM_MOD_PARRY_RATING_SHORT" },
+        { "increases your block rating by (%d+)", "ITEM_MOD_BLOCK_RATING_SHORT" },
+        { "causes (%d+) .- damage to .+attacker", THORNS },
+        { "causes (%d+) damage to attacker", THORNS },
+        { "inflicts (%d+) .- damage to anyone who strikes you", THORNS },
+        { "deals (%d+) .- damage to attackers", THORNS },
+        { "%+(%d+) fire resistance", "RESISTANCE2_NAME" },
+        { "%+(%d+) frost resistance", "RESISTANCE4_NAME" },
+        { "%+(%d+) nature resistance", "RESISTANCE3_NAME" },
+        { "%+(%d+) shadow resistance", "RESISTANCE5_NAME" },
+        { "%+(%d+) arcane resistance", "RESISTANCE6_NAME" },
+        { "%+(%d+) holy resistance", "RESISTANCE1_NAME" },
+        { "increases your fire resistance by (%d+)", "RESISTANCE2_NAME" },
+        { "increases your frost resistance by (%d+)", "RESISTANCE4_NAME" },
+        { "increases your nature resistance by (%d+)", "RESISTANCE3_NAME" },
+        { "increases your shadow resistance by (%d+)", "RESISTANCE5_NAME" },
+        { "increases your arcane resistance by (%d+)", "RESISTANCE6_NAME" },
+        { "increases your holy resistance by (%d+)", "RESISTANCE1_NAME" },
+        { "increases movement speed by (%d+)%%", MOVE },
+        { "increases your movement speed by (%d+)%%", MOVE },
+        { "run speed increased by (%d+)%%", MOVE },
+        { "blasts a target for (%d+)", PROC },
+        { "blasts .+ for (%d+)", PROC },
+        { "inflicts (%d+) to (%d+) .- damage", PROC, "range" },
+        { "for (%d+) to (%d+) .- damage", PROC, "range" },
+        { "deals (%d+) to (%d+) .- damage", PROC, "range" },
+        { "inflicts (%d+) .- damage", PROC },
+        { "deals (%d+) .- damage", PROC },
+        { "strikes for (%d+)", PROC },
+    }
+    return S.greenRules
+end
+
+function S.ApplyGreen(out, body)
+    local rules = S.EnsureRules()
+    -- Thorns lines also contain "deals/inflicts N damage". Don't count them as procs.
+    local skipProc = body:find("attacker", 1, true) or body:find("strikes you", 1, true)
+    for i = 1, #rules do
+        local rule = rules[i]
+        local pattern, key, mode = rule[1], rule[2], rule[3]
+        if skipProc and key == "XIUS_PROC_DAMAGE" then
+            -- Reflect/thorns text, not a chance-on-hit proc.
+        elseif mode == "range" then
+            for loText, hiText in body:gmatch(pattern) do
+                local lo = tonumber(loText)
+                local hi = tonumber(hiText)
+                if lo and hi then
+                    S.Merge(out, key, (lo + hi) * 0.5)
+                end
+            end
+        elseif mode == "both" then
+            for amount in body:gmatch(pattern) do
+                local n = tonumber(amount)
+                if n then
+                    S.Merge(out, "ITEM_MOD_SPELL_POWER_SHORT", n)
+                    S.Merge(out, "ITEM_MOD_SPELL_DAMAGE_DONE_SHORT", n)
+                    S.Merge(out, "ITEM_MOD_SPELL_HEALING_DONE_SHORT", n)
+                end
+            end
+        else
+            for amount in body:gmatch(pattern) do
+                S.Merge(out, key, tonumber(amount))
+            end
+        end
+    end
+end
+
+function S.ParseGreen(out, text)
+    local lower = text:lower()
+    local body
+    if lower:sub(1, 6) == "equip:" then
+        body = lower:gsub("^equip:%s*", "")
+    elseif lower:sub(1, 14) == "chance on hit:" then
+        body = lower:gsub("^chance on hit:%s*", "")
+    elseif lower:sub(1, 4) == "use:" then
+        body = lower:gsub("^use:%s*", "")
+    else
+        return false
+    end
+    body = body:gsub(";", " ")
+    S.ApplyGreen(out, body)
+    local labels = S.EnsureLabels()
+    local amount, statName = body:match("%+(%d+)%.?%d*%s+([%a][%a%s]-)$")
+    if amount and statName and labels[statName] then
+        S.Merge(out, labels[statName], amount)
+    end
+    return true
+end
+
+function S.ParseWeapon(weapon, left, right)
+    local found = false
+    local function take(text, other)
+        if not text then
+            return
+        end
+        local lower = text:lower()
+        local minD, maxD = text:match("(%d+)%s*%-%s*(%d+)%s+[Dd]amage")
+        if minD and maxD then
+            weapon.damageMin = tonumber(minD)
+            weapon.damageMax = tonumber(maxD)
+            found = true
+        end
+        local dps = lower:match("([%d%.]+)%s*damage per second")
+        if dps then
+            weapon.dps = tonumber(dps)
+            found = true
+        end
+        local speed = lower:match("speed%s*([%d%.]+)")
+        if not speed then
+            speed = lower:match("([%d%.]+)%s*speed")
+        end
+        if speed then
+            local n = tonumber(speed)
+            if n and n >= 0.5 and n <= 5.5 then
+                weapon.speed = n
+                found = true
+            end
+        end
+        if other and lower:find("speed", 1, true) then
+            local n = tonumber(other) or tonumber(other:match("([%d%.]+)"))
+            if n and n >= 0.5 and n <= 5.5 then
+                weapon.speed = n
+                found = true
+            end
+        end
+    end
+    take(left, right)
+    take(right, left)
+    return found
+end
+
+function S.ParseWhite(out, text, right)
+    local labels = S.EnsureLabels()
+    local lower = text:lower()
+    local armorAmt = text:match("^(%d+)%s+[Aa]rmor$")
+    if armorAmt then
+        S.Merge(out, "RESISTANCE0_NAME", armorAmt)
+        return
+    end
+    armorAmt = text:match("^[Aa]rmor%s+(%d+)$")
+    if armorAmt then
+        S.Merge(out, "RESISTANCE0_NAME", armorAmt)
+        return
+    end
+    local amount, statName = text:match("^%+(%d+)%.?%d*%s+(.+)$")
+    if not amount then
+        amount, statName = text:match("^(%d+)%.?%d*%s+(.+)$")
+    end
+    if amount and statName then
+        statName = statName:lower():gsub("%s+%b()", ""):gsub(":%s*$", ""):gsub("%s+$", "")
+        if labels[statName] then
+            S.Merge(out, labels[statName], amount)
+            return
+        end
+    end
+    if right then
+        local rightAmt = right:match("^%+?([%d%.]+)%s*$")
+        if rightAmt and labels[lower] then
+            S.Merge(out, labels[lower], rightAmt)
+        end
+    end
+end
+
+function S.Absorb(out, weapon, left, right)
+    left = S.Clean(left)
+    right = S.Clean(right)
+    if left and S.ParseGreen(out, left) then
+        return
+    end
+    if S.ParseWeapon(weapon, left, right) then
+        return
+    end
+    if left then
+        S.ParseWhite(out, left, right)
+    end
+end
+
+function S.ParseTip(data)
+    local out = {}
+    local weapon = {}
+    if S.Hidden(data) then
+        return out, weapon
+    end
+    local okData, dataKind = pcall(type, data)
+    if not okData or dataKind ~= "table" then
+        return out, weapon
+    end
+    local lines = data.lines
+    if S.Hidden(lines) then
+        return out, weapon
+    end
+    local okLines, linesKind = pcall(type, lines)
+    if not okLines or linesKind ~= "table" then
+        return out, weapon
+    end
+    local okCount, count = pcall(function()
+        return #lines
+    end)
+    count = okCount and S.Num(count) or nil
+    if not count or count < 1 then
+        return out, weapon
+    end
+    for i = 1, count do
+        local line = lines[i]
+        if line and not S.Hidden(line) then
+            local okLine, lineKind = pcall(type, line)
+            if okLine and lineKind == "table" then
+                -- leftText / rightText are Blizzard strings and may be secret.
+                S.Absorb(out, weapon, line.leftText, line.rightText)
+            end
+        end
+    end
+    return out, weapon
+end
+
+function S.TooltipData(link, slot)
+    if not C_TooltipInfo then
+        return nil
+    end
+    if slot and C_TooltipInfo.GetInventoryItem then
+        local ok, data = pcall(C_TooltipInfo.GetInventoryItem, "player", slot)
+        if ok and type(data) == "table" then
+            return data
+        end
+    end
+    if link and C_TooltipInfo.GetHyperlink then
+        local ok, data = pcall(C_TooltipInfo.GetHyperlink, link)
+        if ok and type(data) == "table" then
+            return data
+        end
+    end
+    if link and C_TooltipInfo.GetItemByID then
+        local id = S.ItemID(link)
+        if id then
+            local ok, data = pcall(C_TooltipInfo.GetItemByID, id)
+            if ok and type(data) == "table" then
+                return data
+            end
+        end
+    end
+    return nil
+end
+
+function S.APIStats(link)
+    link = S.Str(link)
+    if not link or not (C_Item and C_Item.GetItemStats) then
+        return nil
+    end
+    local ok, stats = pcall(C_Item.GetItemStats, link)
+    if (not ok or type(stats) ~= "table") then
+        local id = S.ItemID(link)
+        if id then
+            ok, stats = pcall(C_Item.GetItemStats, "item:" .. id)
+        end
+    end
+    if not ok or type(stats) ~= "table" then
+        return nil
+    end
+    local out = {}
+    for name, amount in pairs(stats) do
+        local key = S.Str(name)
+        local n = S.Num(amount)
+        if key and n and n ~= 0 then
+            out[key] = n
+        end
+    end
+    if not next(out) then
+        return nil
+    end
+    return out
+end
+
+function S.Finish(link, out, weapon)
+    local speed = weapon.speed
+    local minD = weapon.damageMin
+    local maxD = weapon.damageMax
+    local dps = weapon.dps
+    if (not dps) and speed and minD and maxD and speed > 0 then
+        dps = ((minD + maxD) * 0.5) / speed
+    end
+    -- Tooltip speed/damage wins over C_Item.GetItemStats when both exist.
+    if dps and dps > 0 then
+        out["ITEM_MOD_DAMAGE_PER_SECOND_SHORT"] = dps
+    end
+    local proc = out.XIUS_PROC_DAMAGE
+    if proc and proc > 0 and not out.XIUS_PROC_DPS then
+        local swing = speed or 2
+        if swing < 1 then
+            swing = 1
+        end
+        out.XIUS_PROC_DPS = (proc / swing) * 0.25
+    end
+    S.Alias(out, "ITEM_MOD_POWER_REGEN0_SHORT", "ITEM_MOD_MANA_REGENERATION_SHORT")
+    return {
+        link = link,
+        itemID = S.ItemID(link),
+        stats = out,
+        armor = out.RESISTANCE0_NAME or 0,
+        speed = speed,
+        dps = dps,
+        damageMin = minD,
+        damageMax = maxD,
+    }
+end
+
+function S.ScanLink(cache, link, slot)
+    link = S.Str(link)
+    if not link then
+        return nil
+    end
+    local cached = cache[link]
+    if type(cached) == "table" then
+        return cached
+    end
+    local data = S.TooltipData(link, slot)
+    local api = S.APIStats(link)
+    local useful = false
+    if data and not S.Hidden(data) then
+        local okData, dataKind = pcall(type, data)
+        local lines = okData and dataKind == "table" and data.lines or nil
+        if lines and not S.Hidden(lines) then
+            local okLines, linesKind = pcall(type, lines)
+            local okCount, count = pcall(function()
+                return #lines
+            end)
+            count = okCount and S.Num(count) or nil
+            useful = okLines and linesKind == "table" and count ~= nil and count > 0
+        end
+    end
+    -- A loading tooltip is not a result. Leave it uncached so the next read retries.
+    -- A real result is dropped only when GET_ITEM_INFO_RECEIVED fires for that item.
+    if not useful and not api then
+        return nil
+    end
+    local out, weapon
+    if data then
+        out, weapon = S.ParseTip(data)
+    else
+        out, weapon = {}, {}
+    end
+    if api then
+        for name, amount in pairs(api) do
+            if out[name] == nil then
+                out[name] = amount
+            end
+        end
+    end
+    local record = S.Finish(link, out, weapon)
+    cache[link] = record
+    return record
+end
+
+function S.EquipLink(slot)
+    if ItemLocation and ItemLocation.CreateFromEquipmentSlot and C_Item and C_Item.GetItemLink and C_Item.DoesItemExist then
+        local okLoc, loc = pcall(function()
+            return ItemLocation:CreateFromEquipmentSlot(slot)
+        end)
+        if okLoc and loc then
+            local okExists, exists = pcall(C_Item.DoesItemExist, loc)
+            if okExists and exists then
+                local ok, link = pcall(C_Item.GetItemLink, loc)
+                link = ok and S.Str(link) or nil
+                if link then
+                    return link
+                end
+            end
+        end
+    end
+    if GetInventoryItemLink then
+        local ok, link = pcall(GetInventoryItemLink, "player", slot)
+        return ok and S.Str(link) or nil
+    end
+    return nil
+end
+
+function S.ScanSlot(cache, slot)
+    slot = S.Num(slot)
+    if not slot then
+        return nil
+    end
+    local link = S.EquipLink(slot)
+    if not link then
+        return nil
+    end
+    return S.ScanLink(cache, link, slot)
+end
+
+function S.InvalidateItem(cache, itemID)
+    itemID = S.Num(itemID)
+    if not itemID then
+        return
+    end
+    itemID = floor(itemID)
+    for key in pairs(cache) do
+        if type(key) == "string" then
+            local found = tonumber(key:match("item:(%d+)"))
+            if found == itemID then
+                cache[key] = nil
+            end
+        end
+    end
+end
+
+function S.MakeItemScanner()
+    local cache = {}
+    local frame = CreateFrame("Frame")
+    frame:SetScript("OnEvent", function(_, _, itemID)
+        S.InvalidateItem(cache, itemID)
+    end)
+    pcall(frame.RegisterEvent, frame, "GET_ITEM_INFO_RECEIVED")
+    return {
+        frame = frame,
+        Scan = function(_, link)
+            return S.ScanLink(cache, link, nil)
+        end,
+        ScanSlot = function(_, slot)
+            return S.ScanSlot(cache, slot)
+        end,
+        GetCached = function(_, link)
+            local row = cache[S.Str(link) or ""]
+            if type(row) == "table" then
+                return row
+            end
+            return nil
+        end,
+        Invalidate = function(_, itemID)
+            S.InvalidateItem(cache, itemID)
+        end,
+        Clear = function()
+            S.Wipe(cache)
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- InventoryCache — one debounced snapshot of gear, bags, and bank
+---------------------------------------------------------------------------
+
+function S.AddID(ids, seen, id)
+    id = tonumber(id)
+    if not id or seen[id] then
+        return
+    end
+    seen[id] = true
+    ids[#ids + 1] = id
+end
+
+function S.IsBankBagKey(key)
+    return key:lower():find("bank", 1, true) ~= nil
+end
+
+function S.IsPlayerBagKey(key)
+    if S.IsBankBagKey(key) then
+        return false
+    end
+    local lower = key:lower()
+    if lower == "backpack" then
+        return true
+    end
+    if lower == "keyring" then
+        return false
+    end
+    if lower:find("bag", 1, true) or lower:find("reagent", 1, true) then
+        return true
+    end
+    return false
+end
+
+function S.BagIDs(kind)
+    local ids = {}
+    local seen = {}
+    local enum = Enum and Enum.BagIndex
+    if type(enum) == "table" then
+        for key, id in pairs(enum) do
+            if type(key) == "string" and type(id) == "number" then
+                if kind == "bank" and S.IsBankBagKey(key) then
+                    S.AddID(ids, seen, id)
+                elseif kind == "bags" and S.IsPlayerBagKey(key) then
+                    S.AddID(ids, seen, id)
+                end
+            end
+        end
+    end
+    if #ids == 0 then
+        if kind == "bags" then
+            local n = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4
+            for i = 0, n do
+                S.AddID(ids, seen, i)
+            end
+        else
+            S.AddID(ids, seen, BANK_CONTAINER or -1)
+            if REAGENTBANK_CONTAINER then
+                S.AddID(ids, seen, REAGENTBANK_CONTAINER)
+            end
+            local bags = NUM_BAG_SLOTS or 4
+            local banks = NUM_BANKBAGSLOTS or 7
+            for i = 1, banks do
+                S.AddID(ids, seen, bags + i)
+            end
+        end
+    end
+    sort(ids)
+    return ids
+end
+
+function S.NumSlots(bag)
+    if not (C_Container and C_Container.GetContainerNumSlots) then
+        return 0
+    end
+    local ok, n = pcall(C_Container.GetContainerNumSlots, bag)
+    if not ok then
+        return 0
+    end
+    return S.Num(n) or 0
+end
+
+function S.BagLink(bag, slot)
+    if not (C_Container and C_Container.GetContainerItemLink) then
+        return nil
+    end
+    local ok, link = pcall(C_Container.GetContainerItemLink, bag, slot)
+    if not ok then
+        return nil
+    end
+    return S.Str(link)
+end
+
+function S.BagCount(bag, slot)
+    if not (C_Container and C_Container.GetContainerItemInfo) then
+        return 1
+    end
+    local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+    if ok and type(info) == "table" then
+        return S.Num(info.stackCount) or 1
+    end
+    return 1
+end
+
+function S.IndexRow(index, row)
+    local id = row and row.itemID
+    if not id then
+        return
+    end
+    local list = index[id]
+    if not list then
+        list = {}
+        index[id] = list
+    end
+    list[#list + 1] = row
+end
+
+function S.IndexList(index, rows)
+    for i = 1, #rows do
+        S.IndexRow(index, rows[i])
+    end
+end
+
+function S.SlotInfo(bag, slot)
+    local link, count, itemID, quality, locked, noValue
+    if C_Container and C_Container.GetContainerItemInfo then
+        local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+        if ok and type(info) == "table" and not S.Hidden(info) then
+            link = S.Str(info.hyperlink)
+            count = S.Num(info.stackCount) or 1
+            itemID = S.Num(info.itemID)
+            quality = S.Num(info.quality)
+            locked = S.Hidden(info.isLocked) or (info.isLocked and true or false)
+            noValue = S.Hidden(info.hasNoValue) or (info.hasNoValue and true or false)
+        end
+    end
+    if not link then
+        link = S.BagLink(bag, slot)
+    end
+    if not link then
+        return nil
+    end
+    itemID = itemID or S.ItemID(link)
+    if quality == nil and itemID and C_Item and C_Item.GetItemQualityByID then
+        local ok, value = pcall(C_Item.GetItemQualityByID, itemID)
+        if ok then
+            quality = S.Num(value)
+        end
+    end
+    return {
+        link = link,
+        count = count or S.BagCount(bag, slot),
+        itemID = itemID,
+        quality = quality,
+        locked = locked and true or false,
+        noValue = noValue and true or false,
+    }
+end
+
+function S.ReadContainer(kind)
+    local ids = S.BagIDs(kind)
+    local rows = {}
+    local readable = false
+    local where = (kind == "bank") and "bank" or "bag"
+    for i = 1, #ids do
+        local bag = ids[i]
+        local n = S.NumSlots(bag)
+        if n > 0 then
+            readable = true
+            for slot = 1, n do
+                local info = S.SlotInfo(bag, slot)
+                if info then
+                    info.where = where
+                    info.bag = bag
+                    info.slot = slot
+                    rows[#rows + 1] = info
+                end
+            end
+        end
+    end
+    return rows, readable
+end
+
+function S.ContainerSig(rows)
+    local parts = {}
+    for i = 1, #rows do
+        local row = rows[i]
+        parts[#parts + 1] = tostring(row.bag or row.slot or "")
+        parts[#parts + 1] = ":"
+        parts[#parts + 1] = tostring(row.slot or "")
+        parts[#parts + 1] = "="
+        parts[#parts + 1] = row.link or "-"
+        parts[#parts + 1] = "x"
+        parts[#parts + 1] = tostring(row.count or 1)
+        parts[#parts + 1] = ";"
+    end
+    return concat(parts)
+end
+
+function S.InvRebuild(state)
+    if state.rebuilding then
+        state.again = true
+        return
+    end
+    state.rebuilding = true
+    local equipped = {}
+    local gearParts = {}
+    local index = {}
+    for slot = 1, 19 do
+        local link = S.EquipLink(slot)
+        local row = {
+            where = "equip",
+            slot = slot,
+            link = link,
+            itemID = S.ItemID(link),
+        }
+        equipped[slot] = row
+        gearParts[#gearParts + 1] = link or "-"
+        S.IndexRow(index, row)
+    end
+    local bags = S.ReadContainer("bags")
+    S.IndexList(index, bags)
+    local bank, bankReadable = S.ReadContainer("bank")
+    if bankReadable then
+        state.bank = bank
+        state.bankSeen = true
+    elseif state.bank then
+        bank = state.bank
+    else
+        bank = {}
+    end
+    S.IndexList(index, bank)
+    local gearSig = concat(gearParts, ";")
+    local sig = gearSig .. "#" .. S.ContainerSig(bags) .. "#" .. S.ContainerSig(bank)
+    local snap = {
+        equipped = equipped,
+        bags = bags,
+        bank = bank,
+        index = index,
+        bankOpen = state.bankOpen and true or false,
+        bankSeen = state.bankSeen and true or false,
+        time = (GetTime and GetTime()) or 0,
+    }
+    local gearChanged = state.gearSig ~= gearSig
+    local changed = state.sig ~= sig
+    state.snap = snap
+    state.sig = sig
+    state.gearSig = gearSig
+    state.rebuilding = false
+    if changed then
+        XiusCore:FireCallback("XIUS_INVENTORY_UPDATED", snap)
+    end
+    if gearChanged then
+        XiusCore:FireCallback("XIUS_GEAR_UPDATED", snap)
+    end
+    if state.again then
+        state.again = false
+        S.InvSchedule(state)
+    end
+end
+
+function S.InvSchedule(state)
+    if state.pending then
+        return
+    end
+    state.pending = true
+    S.After(0.15, function()
+        state.pending = false
+        S.InvRebuild(state)
+    end)
+end
+
+function S.InvOnEvent(state, event, unit)
+    if event == "UNIT_INVENTORY_CHANGED" then
+        local u = S.Str(unit)
+        if u and u ~= "player" then
+            return
+        end
+    end
+    if event == "BANKFRAME_OPENED" then
+        state.bankOpen = true
+        state.bankSeen = true
+    elseif event == "BANKFRAME_CLOSED" then
+        state.bankOpen = false
+    end
+    S.InvSchedule(state)
+end
+
+function S.MakeInventory()
+    local state = {
+        pending = false,
+        snap = nil,
+        sig = nil,
+        gearSig = nil,
+        bank = nil,
+        bankOpen = false,
+        bankSeen = false,
+        frame = CreateFrame("Frame"),
+    }
+    state.frame:SetScript("OnEvent", function(_, event, unit)
+        S.InvOnEvent(state, event, unit)
+    end)
+    S.Register(state.frame, {
+        "UNIT_INVENTORY_CHANGED",
+        "PLAYER_EQUIPMENT_CHANGED",
+        "BAG_UPDATE_DELAYED",
+        "BANKFRAME_OPENED",
+        "BANKFRAME_CLOSED",
+        "PLAYER_ENTERING_WORLD",
+    })
+    S.InvSchedule(state)
+    return {
+        frame = state.frame,
+        GetSnapshot = function()
+            if not state.snap then
+                S.InvRebuild(state)
+            end
+            return state.snap
+        end,
+        Refresh = function()
+            S.InvRebuild(state)
+            return state.snap
+        end,
+        Find = function(_, itemID)
+            if not state.snap then
+                S.InvRebuild(state)
+            end
+            itemID = S.Num(itemID)
+            if not itemID or not state.snap or not state.snap.index then
+                return nil
+            end
+            return state.snap.index[itemID]
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- SpecTracker — class, spec, level, faction, live rating caps
+---------------------------------------------------------------------------
+
+function S.RatingConst(globalName, names, fallback)
+    local n = S.Num(_G[globalName])
+    if n then
+        return n
+    end
+    local enum = Enum and Enum.CombatRating
+    if type(enum) == "table" then
+        for i = 1, #names do
+            n = S.Num(enum[names[i]])
+            if n then
+                return n
+            end
+        end
+    end
+    return fallback
+end
+
+function S.ReadRatings()
+    local defense, hitPct, expertisePct = 0, 0, 0
+    local defenseRating, hitRating, expertiseRating = 0, 0, 0
+    local crDef = S.RatingConst("CR_DEFENSE_SKILL", { "DefenseSkill", "Defense" }, 2)
+    local crHit = S.RatingConst("CR_HIT_MELEE", { "HitMelee" }, 6)
+    local crExp = S.RatingConst("CR_EXPERTISE", { "Expertise" }, 24)
+
+    if GetCombatRating then
+        local ok, value = pcall(GetCombatRating, crDef)
+        if ok then
+            defenseRating = S.Num(value) or 0
+        end
+        ok, value = pcall(GetCombatRating, crHit)
+        if ok then
+            hitRating = S.Num(value) or 0
+        end
+        ok, value = pcall(GetCombatRating, crExp)
+        if ok then
+            expertiseRating = S.Num(value) or 0
+        end
+    end
+
+    if UnitDefense then
+        local ok, base, modifier = pcall(UnitDefense, "player")
+        if ok then
+            defense = (S.Num(base) or 0) + (S.Num(modifier) or 0)
+        end
+    end
+    if defense <= 0 and GetCombatRatingBonus then
+        local ok, bonus = pcall(GetCombatRatingBonus, crDef)
+        local level = (UnitLevel and S.Num(UnitLevel("player"))) or 70
+        if ok then
+            defense = (level * 5) + (S.Num(bonus) or 0)
+        end
+    end
+
+    -- Forever: GetHitModifier is talent/buff hit. Rating bonus is separate.
+    if GetHitModifier then
+        local ok, value = pcall(GetHitModifier)
+        if ok then
+            hitPct = S.Num(value) or 0
+        end
+    end
+    if GetCombatRatingBonus then
+        local ok, bonus = pcall(GetCombatRatingBonus, crHit)
+        if ok then
+            hitPct = hitPct + (S.Num(bonus) or 0)
+        end
+    end
+
+    if GetExpertise then
+        local ok, primary, secondary = pcall(GetExpertise)
+        if ok then
+            local expertise = S.Num(primary) or 0
+            if expertise > 40 then
+                expertise = expertise / S.CAPS.expPerPct
+            end
+            expertisePct = expertise
+            local offhand = S.Num(secondary)
+            if offhand and offhand > expertisePct then
+                if offhand > 40 then
+                    offhand = offhand / S.CAPS.expPerPct
+                end
+                expertisePct = offhand
+            end
+        end
+    elseif GetCombatRatingBonus then
+        local ok, bonus = pcall(GetCombatRatingBonus, crExp)
+        if ok then
+            expertisePct = S.Num(bonus) or 0
+        end
+    end
+
+    return defense, hitPct, expertisePct, defenseRating, hitRating, expertiseRating
+end
+
+function S.ReadRetailSpec()
+    local getter = C_SpecializationInfo and C_SpecializationInfo.GetSpecialization
+    if type(getter) ~= "function" then
+        getter = GetSpecialization
+    end
+    local infoFn = C_SpecializationInfo and C_SpecializationInfo.GetSpecializationInfo
+    if type(infoFn) ~= "function" then
+        infoFn = GetSpecializationInfo
+    end
+    if type(getter) ~= "function" or type(infoFn) ~= "function" then
+        return nil
+    end
+    local ok, index = pcall(getter)
+    index = ok and S.Num(index) or nil
+    if not index or index < 1 then
+        return nil
+    end
+    local okInfo, id, name, _, _, role = pcall(infoFn, index)
+    if not okInfo then
+        return nil
+    end
+    name = S.Str(name)
+    if not name and not S.Num(id) then
+        return nil
+    end
+    return {
+        index = index,
+        id = S.Num(id),
+        name = name,
+        role = S.Str(role),
+        source = "specialization",
+    }
+end
+
+function S.ReadTraitSpec()
+    if not (C_ClassTalents and C_Traits and C_ClassTalents.GetActiveConfigID and C_Traits.GetConfigInfo) then
+        return nil
+    end
+    local okCfg, config = pcall(C_ClassTalents.GetActiveConfigID)
+    if not okCfg or type(config) ~= "number" then
+        return nil
+    end
+    local okInfo, info = pcall(C_Traits.GetConfigInfo, config)
+    local tree = type(info) == "table" and type(info.treeIDs) == "table" and info.treeIDs[1] or nil
+    if type(tree) ~= "number" or not C_Traits.GetGroupDisplayInfoByTreeID then
+        return nil
+    end
+    local okGroups, groups = pcall(C_Traits.GetGroupDisplayInfoByTreeID, tree)
+    if not okGroups or type(groups) ~= "table" or #groups == 0 then
+        return nil
+    end
+    local order = {}
+    local ids = {}
+    for i = 1, #groups do
+        order[i] = groups[i]
+        ids[i] = groups[i].groupID
+    end
+    sort(order, function(a, b)
+        local aIndex = a.orderIndex or 0
+        local bIndex = b.orderIndex or 0
+        if aIndex ~= bIndex then
+            return aIndex < bIndex
+        end
+        return (a.groupID or 0) < (b.groupID or 0)
+    end)
+    local spent = {}
+    if C_Traits.GetGroupCurrencyInfo then
+        local okCur, currencies = pcall(C_Traits.GetGroupCurrencyInfo, config, ids)
+        if okCur and type(currencies) == "table" then
+            for i = 1, #currencies do
+                local counted = currencies[i]
+                if type(counted) == "table" then
+                    local currency = type(counted.currencyInfos) == "table" and counted.currencyInfos[1] or nil
+                    local points = type(currency) == "table" and S.Num(currency.spent) or nil
+                    if points and counted.traitNodeGroupID then
+                        spent[counted.traitNodeGroupID] = points
+                    end
+                end
+            end
+        end
+    end
+    local best, most, name, index
+    most = 0
+    for place = 1, #order do
+        local points = spent[order[place].groupID] or 0
+        if points > most then
+            most = points
+            best = order[place]
+            name = S.Str(order[place].displayName)
+            index = place
+        end
+    end
+    if not best or most < 1 then
+        return nil
+    end
+    return {
+        index = index,
+        id = best.groupID,
+        name = name,
+        points = most,
+        source = "traits",
+    }
+end
+
+function S.ReadTalentSpec()
+    -- Forever talent tabs. Used only when retail spec APIs return nothing.
+    if type(GetNumTalentTabs) ~= "function" or type(GetTalentTabInfo) ~= "function" then
+        return nil
+    end
+    local okTabs, numTabs = pcall(GetNumTalentTabs)
+    numTabs = okTabs and S.Num(numTabs) or nil
+    if not numTabs or numTabs < 1 then
+        return nil
+    end
+    local bestPlace, bestPoints, bestName
+    bestPoints = -1
+    for i = 1, numTabs do
+        local ok, a, b, c, d, e = pcall(GetTalentTabInfo, i)
+        if ok and not S.Hidden(a) then
+            local name, points
+            if type(c) == "number" then
+                name, points = a, c
+            elseif type(e) == "number" then
+                name, points = b, e
+            elseif type(b) == "number" then
+                name, points = a, b
+            else
+                name, points = a, c
+            end
+            points = S.Num(points) or 0
+            name = S.Str(name)
+            if points > bestPoints then
+                bestPoints = points
+                bestPlace = i
+                bestName = name
+            end
+        end
+    end
+    if not bestPlace or bestPoints < 1 then
+        return nil
+    end
+    return {
+        index = bestPlace,
+        name = bestName,
+        points = bestPoints,
+        tabs = numTabs,
+        source = "talents",
+    }
+end
+
+function S.ReadSpecIdentity()
+    local spec = S.ReadRetailSpec()
+    if spec then
+        return spec
+    end
+    spec = S.ReadTraitSpec()
+    if spec then
+        return spec
+    end
+    return S.ReadTalentSpec()
+end
+
+function S.BuildSpec()
+    local snap = {
+        defense = {},
+        hit = {},
+        expertise = {},
+    }
+    if UnitClass then
+        local ok, localized, file, classID = pcall(UnitClass, "player")
+        if ok then
+            snap.className = S.Str(localized)
+            snap.class = S.Str(file)
+            snap.classID = S.Num(classID)
+        end
+    end
+    snap.level = (UnitLevel and S.Num(UnitLevel("player"))) or 0
+    if UnitFactionGroup then
+        local ok, english, localized = pcall(UnitFactionGroup, "player")
+        if ok then
+            snap.faction = S.Str(english)
+            snap.factionName = S.Str(localized)
+        end
+    end
+    if GetShapeshiftForm then
+        local ok, form = pcall(GetShapeshiftForm)
+        if ok then
+            snap.form = S.Num(form) or 0
+        end
+    end
+    snap.spec = S.ReadSpecIdentity()
+    local defense, hitPct, expertisePct, defenseRating, hitRating, expertiseRating = S.ReadRatings()
+    local caps = S.CAPS
+    snap.defense.current = defense
+    snap.defense.cap = caps.defense
+    snap.defense.gap = S.Gap(defense, caps.defense)
+    snap.defense.rating = defenseRating
+    snap.hit.current = hitPct
+    snap.hit.cap = caps.hit
+    snap.hit.gap = S.Gap(hitPct, caps.hit)
+    snap.hit.rating = hitRating
+    snap.expertise.current = expertisePct
+    snap.expertise.soft = caps.expertiseSoft
+    snap.expertise.hard = caps.expertiseHard
+    snap.expertise.gapSoft = S.Gap(expertisePct, caps.expertiseSoft)
+    snap.expertise.gapHard = S.Gap(expertisePct, caps.expertiseHard)
+    snap.expertise.rating = expertiseRating
+    return snap
+end
+
+function S.SpecKey(snap)
+    local spec = snap.spec
+    return format(
+        "%s|%s|%s|%s|%s|%d|%.2f|%.2f|%s",
+        snap.class or "",
+        spec and (spec.name or "") or "",
+        spec and tostring(spec.index or 0) or "0",
+        tostring(snap.level or 0),
+        snap.faction or "",
+        floor((snap.defense and snap.defense.current) or 0),
+        (snap.hit and snap.hit.current) or 0,
+        (snap.expertise and snap.expertise.current) or 0,
+        tostring(snap.form or 0)
+    )
+end
+
+function S.SpecRebuild(state)
+    if state.rebuilding then
+        state.again = true
+        return
+    end
+    state.rebuilding = true
+    local snap = S.BuildSpec()
+    local sig = S.SpecKey(snap)
+    local changed = state.sig ~= sig
+    state.snap = snap
+    state.sig = sig
+    state.rebuilding = false
+    if changed then
+        XiusCore:FireCallback("XIUS_SPEC_UPDATED", snap)
+    end
+    if state.again then
+        state.again = false
+        S.SpecSchedule(state)
+    end
+end
+
+function S.SpecSchedule(state)
+    if state.pending then
+        return
+    end
+    state.pending = true
+    S.After(0.15, function()
+        state.pending = false
+        S.SpecRebuild(state)
+    end)
+end
+
+function S.MakeSpec()
+    local state = {
+        pending = false,
+        snap = nil,
+        sig = nil,
+        frame = CreateFrame("Frame"),
+    }
+    state.frame:SetScript("OnEvent", function(_, event, unit)
+        if event == "UNIT_STATS" or event == "UNIT_AURA" then
+            local u = S.Str(unit)
+            if u and u ~= "player" then
+                return
+            end
+        end
+        S.SpecSchedule(state)
+    end)
+    S.Register(state.frame, {
+        "PLAYER_ENTERING_WORLD",
+        "PLAYER_LEVEL_UP",
+        "PLAYER_TALENT_UPDATE",
+        "CHARACTER_POINTS_CHANGED",
+        "COMBAT_RATING_UPDATE",
+        "PLAYER_EQUIPMENT_CHANGED",
+        "PLAYER_SPECIALIZATION_CHANGED",
+        "ACTIVE_TALENT_GROUP_CHANGED",
+        "TRAIT_CONFIG_UPDATED",
+        "UPDATE_SHAPESHIFT_FORM",
+        "UNIT_STATS",
+        "PLAYER_DAMAGE_DONE_MODS",
+    })
+    S.SpecSchedule(state)
+    return {
+        frame = state.frame,
+        Get = function()
+            if not state.snap then
+                S.SpecRebuild(state)
+            end
+            return state.snap
+        end,
+        Refresh = function()
+            S.SpecRebuild(state)
+            return state.snap
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- SecretValue — one secret/readable check for every Xius addon
+---------------------------------------------------------------------------
+
+function S.MakeSecretValue()
+    local api = {}
+
+    function api:IsSecret(value)
+        return S.Hidden(value)
+    end
+
+    function api:ReadableString(value, fallback)
+        if self:IsSecret(value) then
+            return fallback or ""
+        end
+        local ok, kind = pcall(type, value)
+        if not ok or kind ~= "string" then
+            return fallback or ""
+        end
+        return value
+    end
+
+    function api:ReadableNumber(value, fallback)
+        if self:IsSecret(value) then
+            return fallback
+        end
+        local ok, kind = pcall(type, value)
+        if not ok then
+            return fallback
+        end
+        if kind == "number" then
+            return value
+        end
+        if kind ~= "string" then
+            return fallback
+        end
+        local nOk, number = pcall(tonumber, value)
+        if not nOk or not number then
+            return fallback
+        end
+        return number
+    end
+
+    return api
+end
+
+---------------------------------------------------------------------------
+-- CombatGate — one regen listener, queued out-of-combat UI work
+---------------------------------------------------------------------------
+
+function S.CombatNow()
+    if InCombatLockdown then
+        local ok, locked = pcall(InCombatLockdown)
+        if not ok or S.Hidden(locked) or locked == true then
+            return true
+        end
+    end
+    if UnitAffectingCombat then
+        local ok, fighting = pcall(UnitAffectingCombat, "player")
+        if not ok or S.Hidden(fighting) or fighting == true then
+            return true
+        end
+    end
+    return false
+end
+
+function S.CombatFlush(state)
+    if S.CombatNow() then
+        return
+    end
+    local order = state.order
+    local queue = state.queue
+    state.order = {}
+    state.queue = {}
+    for i = 1, #order do
+        local fn = queue[order[i]]
+        if type(fn) == "function" then
+            local ok, err = pcall(fn)
+            if not ok and XiusCore.Print then
+                XiusCore:Print("Combat defer: " .. tostring(err), true)
+            end
+        end
+    end
+end
+
+function S.MakeCombatGate()
+    local state = {
+        order = {},
+        queue = {},
+        seq = 0,
+        frame = CreateFrame("Frame"),
+    }
+    state.frame:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_REGEN_DISABLED" then
+            state.inCombat = true
+            XiusCore:FireCallback("XIUS_COMBAT_ENTER")
+        elseif event == "PLAYER_REGEN_ENABLED" then
+            state.inCombat = false
+            S.CombatFlush(state)
+            XiusCore:FireCallback("XIUS_COMBAT_LEAVE")
+        end
+    end)
+    S.Register(state.frame, { "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" })
+    state.inCombat = S.CombatNow()
+    return {
+        frame = state.frame,
+        InCombat = function()
+            return S.CombatNow()
+        end,
+        Defer = function(_, key, fn)
+            if type(fn) ~= "function" then
+                return false
+            end
+            if not S.CombatNow() then
+                pcall(fn)
+                return true
+            end
+            if key == nil then
+                state.seq = state.seq + 1
+                key = state.seq
+            end
+            if state.queue[key] == nil then
+                state.order[#state.order + 1] = key
+            end
+            state.queue[key] = fn
+            return true
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- ZoneBus — entering world and new area, one coalesced callback
+---------------------------------------------------------------------------
+
+function S.ZoneSnapshot()
+    local snap = {
+        inInstance = false,
+        instanceType = "",
+    }
+    if C_Map and C_Map.GetBestMapForUnit then
+        local ok, mapID = pcall(C_Map.GetBestMapForUnit, "player")
+        if ok then
+            snap.mapID = S.Num(mapID)
+        end
+    end
+    if snap.mapID and C_Map and C_Map.GetMapInfo then
+        local ok, info = pcall(C_Map.GetMapInfo, snap.mapID)
+        if ok and type(info) == "table" then
+            snap.mapName = S.Str(info.name)
+        end
+    end
+    if GetRealZoneText then
+        local ok, text = pcall(GetRealZoneText)
+        if ok then
+            snap.realZone = S.Str(text)
+        end
+    end
+    if GetZoneText then
+        local ok, text = pcall(GetZoneText)
+        if ok then
+            snap.zone = S.Str(text)
+        end
+    end
+    if GetSubZoneText then
+        local ok, text = pcall(GetSubZoneText)
+        if ok then
+            snap.subZone = S.Str(text)
+        end
+    end
+    if IsInInstance then
+        local ok, inside, kind = pcall(IsInInstance)
+        if ok then
+            snap.inInstance = inside and true or false
+            snap.instanceType = S.Str(kind) or ""
+        end
+    end
+    snap.name = snap.subZone or snap.zone or snap.mapName or snap.realZone
+    return snap
+end
+
+function S.ZoneKey(snap)
+    return format(
+        "%s|%s|%s|%s|%s|%s",
+        tostring(snap.mapID or 0),
+        snap.mapName or "",
+        snap.zone or "",
+        snap.subZone or "",
+        snap.inInstance and "1" or "0",
+        snap.instanceType or ""
+    )
+end
+
+function S.ZoneRebuild(state)
+    if state.rebuilding then
+        state.again = true
+        return
+    end
+    state.rebuilding = true
+    local snap = S.ZoneSnapshot()
+    local sig = S.ZoneKey(snap)
+    local changed = state.sig ~= sig
+    state.snap = snap
+    state.sig = sig
+    state.rebuilding = false
+    if changed then
+        XiusCore:FireCallback("XIUS_ZONE_UPDATED", snap)
+    end
+    if state.again then
+        state.again = false
+        S.ZoneSchedule(state)
+    end
+end
+
+function S.ZoneSchedule(state)
+    if state.pending then
+        return
+    end
+    state.pending = true
+    S.After(0.15, function()
+        state.pending = false
+        S.ZoneRebuild(state)
+    end)
+end
+
+function S.MakeZoneBus()
+    local state = {
+        pending = false,
+        snap = nil,
+        sig = nil,
+        frame = CreateFrame("Frame"),
+    }
+    state.frame:SetScript("OnEvent", function()
+        S.ZoneSchedule(state)
+    end)
+    S.Register(state.frame, { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" })
+    S.ZoneSchedule(state)
+    return {
+        frame = state.frame,
+        Get = function()
+            if not state.snap then
+                S.ZoneRebuild(state)
+            end
+            return state.snap
+        end,
+        Refresh = function()
+            S.ZoneRebuild(state)
+            return state.snap
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- TooltipBus — item, unit, and spell post-calls, one ordered list each
+---------------------------------------------------------------------------
+
+function S.SkipTooltip(tooltip)
+    if (S.tipDepth or 0) > 0 then
+        return true
+    end
+    if type(tooltip) ~= "table" then
+        return true
+    end
+    if tooltip.xiusScanner then
+        return true
+    end
+    if tooltip.IsForbidden then
+        local ok, forbidden = pcall(tooltip.IsForbidden, tooltip)
+        if not ok or S.Hidden(forbidden) or forbidden then
+            return true
+        end
+    end
+    local name
+    if tooltip.GetName then
+        local ok, value = pcall(tooltip.GetName, tooltip)
+        if ok then
+            name = S.Str(value)
+        end
+    end
+    if name == "GameTooltip" or name == "ItemRefTooltip" then
+        return false
+    end
+    if tooltip.IsShown then
+        local ok, shown = pcall(tooltip.IsShown, tooltip)
+        if ok and S.Hidden(shown) then
+            return true
+        end
+        if ok and shown then
+            return false
+        end
+    end
+    if tooltip.GetAnchorType then
+        local ok, anchor = pcall(tooltip.GetAnchorType, tooltip)
+        if ok then
+            anchor = S.Str(anchor)
+            if anchor == "ANCHOR_NONE" then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function S.TipChannel(name)
+    local channels = S.tipChannels
+    if not channels then
+        return nil
+    end
+    return channels[name]
+end
+
+function S.DispatchTooltip(channel, tooltip, data)
+    if S.SkipTooltip(tooltip) then
+        return
+    end
+    local list = channel and channel.handlers
+    if not list or #list == 0 then
+        return
+    end
+    S.tipDepth = (S.tipDepth or 0) + 1
+    for i = 1, #list do
+        local row = list[i]
+        local ok, err = pcall(row.fn, tooltip, data)
+        if not ok and not row.failed then
+            row.failed = true
+            if XiusCore.Print then
+                XiusCore:Print("Tooltip handler " .. row.id .. ": " .. tostring(err), true)
+            end
+        end
+    end
+    S.tipDepth = S.tipDepth - 1
+end
+
+function S.OnItemTooltip(tooltip, data)
+    S.DispatchTooltip(S.TipChannel("Item"), tooltip, data)
+end
+
+function S.OnUnitTooltip(tooltip, data)
+    S.DispatchTooltip(S.TipChannel("Unit"), tooltip, data)
+end
+
+function S.OnSpellTooltip(tooltip, data)
+    S.DispatchTooltip(S.TipChannel("Spell"), tooltip, data)
+end
+
+function S.SortTipChannel(channel)
+    sort(channel.handlers, function(a, b)
+        if a.priority ~= b.priority then
+            return a.priority > b.priority
+        end
+        return a.order < b.order
+    end)
+end
+
+function S.HookTipChannel(name, dataType, callback)
+    local channel = S.TipChannel(name)
+    if not channel or channel.hooked or dataType == nil then
+        return
+    end
+    if not (TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall) then
+        return
+    end
+    local ok, err = pcall(TooltipDataProcessor.AddTooltipPostCall, dataType, callback)
+    if ok then
+        channel.hooked = true
+    elseif XiusCore.Print then
+        XiusCore:Print("Tooltip bus did not hook " .. name .. ": " .. tostring(err), true)
+    end
+end
+
+function S.TipAddChannel(_, channelName, id, priority, fn)
+    local channel = S.TipChannel(channelName)
+    if not channel or type(id) ~= "string" or id == "" or type(fn) ~= "function" then
+        return false
+    end
+    priority = tonumber(priority) or 0
+    local list = channel.handlers
+    for i = 1, #list do
+        if list[i].id == id then
+            list[i].priority = priority
+            list[i].fn = fn
+            list[i].failed = nil
+            S.SortTipChannel(channel)
+            return true
+        end
+    end
+    channel.order = (channel.order or 0) + 1
+    list[#list + 1] = {
+        id = id,
+        priority = priority,
+        fn = fn,
+        order = channel.order,
+    }
+    S.SortTipChannel(channel)
+    return true
+end
+
+function S.TipRemoveChannel(_, channelName, id)
+    local channel = S.TipChannel(channelName)
+    local list = channel and channel.handlers
+    if not list or type(id) ~= "string" then
+        return false
+    end
+    for i = #list, 1, -1 do
+        if list[i].id == id then
+            remove(list, i)
+            return true
+        end
+    end
+    return false
+end
+
+function S.TipAdd(self, id, priority, fn)
+    return S.TipAddChannel(self, "Item", id, priority, fn)
+end
+
+function S.TipRemove(self, id)
+    return S.TipRemoveChannel(self, "Item", id)
+end
+
+function S.MakeTooltipBus()
+    S.tipDepth = 0
+    S.tipChannels = {
+        Item = { handlers = {}, order = 0 },
+        Unit = { handlers = {}, order = 0 },
+        Spell = { handlers = {}, order = 0 },
+    }
+    local types = Enum and Enum.TooltipDataType
+    if types then
+        S.HookTipChannel("Item", types.Item, S.OnItemTooltip)
+        S.HookTipChannel("Unit", types.Unit, S.OnUnitTooltip)
+        S.HookTipChannel("Spell", types.Spell, S.OnSpellTooltip)
+    elseif XiusCore.Print then
+        XiusCore:Print("TooltipDataProcessor is not available.", true)
+    end
+    return {
+        Add = S.TipAdd,
+        Remove = S.TipRemove,
+        AddChannel = S.TipAddChannel,
+        RemoveChannel = S.TipRemoveChannel,
+    }
+end
+
+function S.AddTipHandler(channel, id, priority, fn)
+    local bus = XiusCore:UseService("TooltipBus")
+    if not bus or type(bus.AddChannel) ~= "function" then
+        return false
+    end
+    return bus:AddChannel(channel, id, priority, fn)
+end
+
+function S.RemoveTipHandler(channel, id)
+    local entry = XiusCore._serviceRegistry and XiusCore._serviceRegistry.TooltipBus
+    local bus = entry and entry.instance
+    if type(bus) ~= "table" or type(bus.RemoveChannel) ~= "function" then
+        return false
+    end
+    return bus:RemoveChannel(channel, id)
+end
+
+function XiusCore:AddItemTooltipHandler(id, priority, fn)
+    return S.AddTipHandler("Item", id, priority, fn)
+end
+
+function XiusCore:RemoveItemTooltipHandler(id)
+    return S.RemoveTipHandler("Item", id)
+end
+
+function XiusCore:AddUnitTooltipHandler(id, priority, fn)
+    return S.AddTipHandler("Unit", id, priority, fn)
+end
+
+function XiusCore:RemoveUnitTooltipHandler(id)
+    return S.RemoveTipHandler("Unit", id)
+end
+
+function XiusCore:AddSpellTooltipHandler(id, priority, fn)
+    return S.AddTipHandler("Spell", id, priority, fn)
+end
+
+function XiusCore:RemoveSpellTooltipHandler(id)
+    return S.RemoveTipHandler("Spell", id)
+end
+
+---------------------------------------------------------------------------
+-- Names other addons can share, and the dormant factories
+---------------------------------------------------------------------------
+
+XiusCore.Service = {
+    ItemScanner = "ItemScanner",
+    InventoryCache = "InventoryCache",
+    SpecTracker = "SpecTracker",
+    TooltipBus = "TooltipBus",
+    SecretValue = "SecretValue",
+    CombatGate = "CombatGate",
+    ZoneBus = "ZoneBus",
+}
+
+XiusCore.Callback = {
+    Inventory = "XIUS_INVENTORY_UPDATED",
+    Gear = "XIUS_GEAR_UPDATED",
+    Spec = "XIUS_SPEC_UPDATED",
+    Zone = "XIUS_ZONE_UPDATED",
+    CombatEnter = "XIUS_COMBAT_ENTER",
+    CombatLeave = "XIUS_COMBAT_LEAVE",
+    OpenInstanceBoss = "XIUS_OPEN_INSTANCE_BOSS",
+    SaveGearSet = "XIUS_SAVE_GEARSET",
+}
+
+XiusCore:RegisterService("ItemScanner", S.MakeItemScanner)
+XiusCore:RegisterService("InventoryCache", S.MakeInventory)
+XiusCore:RegisterService("SpecTracker", S.MakeSpec)
+XiusCore:RegisterService("TooltipBus", S.MakeTooltipBus)
+XiusCore:RegisterService("SecretValue", S.MakeSecretValue)
+XiusCore:RegisterService("CombatGate", S.MakeCombatGate)
+XiusCore:RegisterService("ZoneBus", S.MakeZoneBus)

@@ -7,7 +7,7 @@ local addonName, ns = ...
     A newer VERSION replaces an older copy.
 ]]
 
-local VERSION = 14
+local VERSION = 26
 
 local pairs = pairs
 local type = type
@@ -48,6 +48,9 @@ Lib.version = VERSION
 Lib.modules = Lib.modules or {}
 Lib.order = Lib.order or {}
 Lib.pageCache = {}
+-- Force sidebar rebuild so wash/mark/label styles pick up this VERSION.
+Lib.sideButtons = nil
+Lib.sideContent = nil
 Lib.suite = Lib.suite and true or false
 Lib.profileMode = Lib.profileMode or "global"
 Lib.mode = Lib.mode or "modules"
@@ -55,7 +58,48 @@ Lib.framesUnlocked = Lib.framesUnlocked and true or false
 
 local GOLD = { 1, 209 / 255, 0, 1 }
 local MUTED = { 110 / 255, 115 / 255, 128 / 255, 1 }
+Lib.GOLD = GOLD
+Lib.CHARCOAL = { 0.07, 0.06, 0.06, 0.96 }
+
+function Lib:ApplyDarkBackdrop(frame, withGoldBorder)
+    if type(frame) ~= "table" or not frame.SetBackdrop then
+        return false
+    end
+    local gold = self.GOLD or GOLD
+    local charcoal = self.CHARCOAL
+    if withGoldBorder then
+        frame:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = false,
+            edgeSize = 12,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        frame:SetBackdropColor(charcoal[1], charcoal[2], charcoal[3], charcoal[4] or 0.96)
+        frame:SetBackdropBorderColor(gold[1], gold[2], gold[3], 0.85)
+    else
+        frame:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Buttons\\WHITE8X8",
+            tile = false,
+            edgeSize = 1,
+            insets = { left = 1, right = 1, top = 1, bottom = 1 },
+        })
+        frame:SetBackdropColor(0.06, 0.06, 0.08, 0.98)
+        frame:SetBackdropBorderColor(0.45, 0.35, 0.16, 0.9)
+    end
+    return true
+end
 local CRIMSON = { 196 / 255, 30 / 255, 58 / 255, 1 }
+-- Selected-uninstalled sidebar: cool slate so missing addons still read as active.
+ns.SIDEBAR = {
+    installedWash = { 0.22, 0.18, 0.08, 0.55 },
+    missingWash = { 0.22, 0.25, 0.30, 0.45 },
+    missingMark = { 0.45, 0.58, 0.72, 0.85 },
+    missingLabel = { 0.78, 0.82, 0.88 },
+    missingIdle = { 0.42, 0.45, 0.50 },
+    installedIdle = { 0.82, 0.82, 0.85 },
+}
 local DIVIDER_X = 188
 local INSET_LEFT = 198
 local INSET_TOP = -66
@@ -72,6 +116,7 @@ Lib.catalog = {
         order = 10,
         description = "Shows who has the enemy's attention so you can see threat before you pull aggro.",
         url = "https://www.curseforge.com/wow/addons/xius-threat-meter",
+        addon = "XiusThreatMeter",
     },
     XPRep = {
         id = "XPRep",
@@ -81,6 +126,7 @@ Lib.catalog = {
         order = 20,
         description = "Tracks experience, rested XP, and reputation on a movable card.",
         url = "https://www.curseforge.com/wow/addons/xius-xp-rep-tracker",
+        addon = "XiusXPRepTracker",
     },
     Marks = {
         id = "Marks",
@@ -90,6 +136,56 @@ Lib.catalog = {
         order = 30,
         description = "Puts raid target marks and world markers on a bar you can click or keybind.",
         url = "https://www.curseforge.com/wow/addons/xius-marks-bar",
+        addon = "XiusMarksBar",
+    },
+    ItsDead = {
+        id = "ItsDead",
+        menuTitle = "It's Dead",
+        title = "Xius It's Dead",
+        group = "HUD & Combat",
+        order = 35,
+        description = "Predicts lethal DoTs and finishers, then marks the kill on target, focus, and nameplates.",
+        url = "https://www.curseforge.com/wow/addons/xius-its-dead/",
+        addon = "XiusItsDead",
+    },
+    GearSet = {
+        id = "GearSet",
+        menuTitle = "Gear Set",
+        title = "Xius Gear Set",
+        group = "Utilities & System",
+        order = 55,
+        description = "Gear sets, slot flyouts, event swaps, and trinket queue with a Xius dark-gold UI.",
+        url = "https://www.curseforge.com/wow/addons/xius-gear-set/",
+        addon = "XiusGearSet",
+    },
+    Instances = {
+        id = "Instances",
+        menuTitle = "Instances",
+        title = "Xius Instances",
+        group = "Utilities & System",
+        order = 57,
+        description = "Dungeon maps, boss pins, and recommended routes for instances. Type /xinst or /xius instances.",
+        url = "https://www.curseforge.com/wow/addons/xius-instances/",
+        addon = "XiusInstances",
+    },
+    Debug = {
+        id = "Debug",
+        menuTitle = "Debug",
+        title = "Xius Debug",
+        group = "Utilities & System",
+        order = 52,
+        description = "Captures Lua errors and taint warnings in a dark-charcoal viewer. Type /xbug or /xius debug.",
+        url = "https://www.curseforge.com/wow/addons/xius-debug/",
+        addon = "XiusDebug",
+    },
+    Usage = {
+        id = "Usage",
+        menuTitle = "Addon Usage",
+        title = "Addon Usage",
+        group = "Utilities & System",
+        order = 53,
+        builtin = true,
+        description = "Shows addon memory and CPU while this page is open. Type /xius usage or /xusage.",
     },
     QoL = {
         id = "QoL",
@@ -108,6 +204,7 @@ Lib.catalog = {
         order = 50,
         description = "Raises view distance, lighting, and detail with one-click graphics presets.",
         url = "https://www.curseforge.com/wow/addons/xius-max-graphics",
+        addon = "XiusMaxGraphics",
     },
     KillStreak = {
         id = "KillStreak",
@@ -117,6 +214,7 @@ Lib.catalog = {
         order = 60,
         description = "Calls out kill streaks with a banner and sound as the chain climbs.",
         url = "https://www.curseforge.com/wow/addons/xius-kill-streak/",
+        addon = "XiusKillStreak",
     },
     FlightMap = {
         id = "FlightMap",
@@ -136,13 +234,15 @@ Lib.catalog = {
         builtin = true,
         description = "Shows a player's guild under their name on the unit tooltip.",
     },
-    SpellRanks = {
-        id = "SpellRanks",
-        menuTitle = "Spell Ranks",
-        title = "Spell Ranks",
+    SpellUpgrade = {
+        id = "SpellUpgrade",
+        menuTitle = "Spell Upgrade",
+        title = "Spell Upgrade",
         group = "Utilities & System",
         order = 70,
         description = "Reviews outdated action-bar ranks, keeps intentional down-ranks, and can warn you or your group.",
+        url = "https://www.curseforge.com/wow/addons/xius-spell-upgrade",
+        addon = "XiusSpellUpgrade",
     },
     LayerSwap = {
         id = "LayerSwap",
@@ -150,7 +250,9 @@ Lib.catalog = {
         title = "Layer Swap",
         group = "Utilities & System",
         order = 80,
-        description = "Shows your current layer, swaps layers without restriction, and optionally hosts swaps for others.",
+        description = "Shows your current layer, swaps layers without restriction, and optionally hosts swaps for others. Type /xlayer.",
+        addon = "XiusLayer",
+        -- No public CurseForge page yet; missing-addon card falls back to description text.
     },
     General = {
         id = "General",
@@ -183,8 +285,8 @@ Lib.catalog = {
 
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Profiles" } },
-    { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks" } },
-    { title = "Utilities & System", ids = { "QoL", "FlightMap", "Tooltip", "Graphics", "KillStreak", "SpellRanks", "LayerSwap" } },
+    { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead" } },
+    { title = "Utilities & System", ids = { "QoL", "FlightMap", "Tooltip", "Graphics", "Debug", "Usage", "GearSet", "Instances", "KillStreak", "SpellUpgrade", "LayerSwap" } },
     { title = "Info", ids = { "About" } },
 }
 
@@ -275,14 +377,20 @@ local TITLE_BY_ID = {
     Threat = "Threat Meter",
     XPRep = "XP & Rep",
     Marks = "Marks Bar",
+    ItsDead = "It's Dead",
+    GearSet = "Gear Set",
+    Instances = "Instances",
+    Debug = "Debug",
+    Usage = "Addon Usage",
     Graphics = "Max Graphics",
     QoL = "Quality of Life",
     KillStreak = "Kill Streak",
     FlightMap = "Flight Map",
     Tooltip = "Tooltip",
-    SpellRanks = "Spell Ranks",
+    SpellUpgrade = "Spell Upgrade",
+    SpellRanks = "Spell Upgrade",
     LayerSwap = "Layer Swap",
-    Quest = "Quest Log",
+    Quest = "Quality of Life",
     General = "General",
 }
 
@@ -366,8 +474,16 @@ function Lib:RegisterModule(spec)
     if spec.suiteOwned then
         return nil
     end
-    if spec.id == "Quest" then
-        spec.id = "QuestCollapser"
+    -- Retired / renamed satellite ids → current suite ids.
+    if spec.id == "Quest" or spec.id == "QuestCollapser" then
+        spec.id = "QoL"
+    end
+    if spec.id == "SpellRanks" then
+        spec.id = "SpellUpgrade"
+    end
+    -- Retired satellites stay blocked. Layer Swap (XiusLayer) remains in the suite.
+    if spec.id == "OpenFlightPath" or spec.id == "XiusOpenFlightPath" then
+        return nil
     end
     local entry = self:CatalogEntry(spec.id)
     local existing = self.modules[spec.id]
@@ -479,6 +595,9 @@ function Lib:RefreshHost()
     if self.RebuildSidebar then
         self:RebuildSidebar()
     end
+    if self.SyncSidebar then
+        self:SyncSidebar()
+    end
 end
 
 function Lib:Open(page, subTab)
@@ -543,6 +662,9 @@ function Lib:ResetModule(id)
 end
 
 function Lib:UnlockModule(id)
+    if FramesInCombat() then
+        return
+    end
     local spec = self.modules[id]
     if spec then
         self:ApplyModuleFrames(spec, true)
@@ -1077,6 +1199,7 @@ local function WidgetAPI(parent)
         if box.Text then
             box.Text:Hide()
         end
+        row.checkButton = box
         function row:Refresh()
             box:SetChecked(get and get() and true or false)
         end
@@ -1084,6 +1207,7 @@ local function WidgetAPI(parent)
             if set then
                 set(self:GetChecked() and true or false)
             end
+            row:Refresh()
             if (Lib.query or "") ~= "" and row.subTab then
                 Lib:ActivateSearchResultRow(row)
             end
@@ -1100,16 +1224,7 @@ local function WidgetAPI(parent)
         RowDivider(row)
         local button = CreateFrame("Button", nil, row, BackdropTemplateMixin and "BackdropTemplate" or nil)
         AnchorRight(button, row, 220, 24)
-        if button.SetBackdrop then
-            button:SetBackdrop({
-                bgFile = "Interface\\Buttons\\WHITE8X8",
-                edgeFile = "Interface\\Buttons\\WHITE8X8",
-                edgeSize = 1,
-                insets = { left = 1, right = 1, top = 1, bottom = 1 },
-            })
-            button:SetBackdropColor(0.06, 0.06, 0.08, 0.98)
-            button:SetBackdropBorderColor(0.45, 0.35, 0.16, 0.9)
-        else
+        if not Lib:ApplyDarkBackdrop(button, false) then
             local bg = button:CreateTexture(nil, "BACKGROUND")
             bg:SetAllPoints()
             Paint(bg, 0.06, 0.06, 0.08, 0.98)
@@ -1157,16 +1272,7 @@ local function WidgetAPI(parent)
                 menu:SetFrameStrata("TOOLTIP")
                 menu:SetToplevel(true)
                 menu:SetClampedToScreen(true)
-                if menu.SetBackdrop then
-                    menu:SetBackdrop({
-                        bgFile = "Interface\\Buttons\\WHITE8X8",
-                        edgeFile = "Interface\\Buttons\\WHITE8X8",
-                        edgeSize = 1,
-                        insets = { left = 1, right = 1, top = 1, bottom = 1 },
-                    })
-                    menu:SetBackdropColor(0.06, 0.06, 0.08, 0.98)
-                    menu:SetBackdropBorderColor(0.45, 0.35, 0.16, 0.9)
-                end
+                Lib:ApplyDarkBackdrop(menu, false)
                 menu:EnableMouseWheel(true)
                 menu:SetScript("OnMouseWheel", function()
                     Lib:CloseDropdownMenu()
@@ -1273,6 +1379,9 @@ local function WidgetAPI(parent)
                 Lib.menuCatcher = catcher
             end
             catcher:SetFrameLevel(max(1, (menu:GetFrameLevel() or 2) - 1))
+            if catcher.EnableMouse then
+                catcher:EnableMouse(true)
+            end
             catcher:Show()
             if Lib.scroll and not Lib.scroll._xiusDropdownWheel then
                 Lib.scroll._xiusDropdownWheel = true
@@ -2380,7 +2489,11 @@ end
 function Lib:CloseDropdownMenu()
     self.dropdownClosedAt = GetTime and GetTime() or 0
     if self.menuCatcher then
+        -- Fully disarm the full-screen catcher so it cannot steal clicks while hidden.
         self.menuCatcher:EnableKeyboard(false)
+        if self.menuCatcher.EnableMouse then
+            self.menuCatcher:EnableMouse(false)
+        end
         self.menuCatcher:Hide()
     end
     if self.menu then
@@ -2739,6 +2852,12 @@ function Lib:ShowPage(pageId, subTab)
     if pageId == "Quest" or pageId == "QuestCollapser" then
         pageId = "QoL"
     end
+    if pageId == "SpellRanks" then
+        pageId = "SpellUpgrade"
+    end
+    if pageId == "OpenFlightPath" or pageId == "XiusOpenFlightPath" then
+        pageId = "General"
+    end
     if not pageId or not (self:CatalogEntry(pageId) or self:IsModuleActive(pageId)) then
         pageId = "General"
     end
@@ -2911,6 +3030,14 @@ function Lib:UpdateSidebar()
         self:RebuildSidebar()
         return
     end
+    local side = ns.SIDEBAR or {
+        installedWash = { 0.22, 0.18, 0.08, 0.55 },
+        missingWash = { 0.22, 0.25, 0.30, 0.45 },
+        missingMark = { 0.45, 0.58, 0.72, 0.85 },
+        missingLabel = { 0.78, 0.82, 0.88 },
+        missingIdle = { 0.42, 0.45, 0.50 },
+        installedIdle = { 0.82, 0.82, 0.85 },
+    }
     for id, tab in pairs(buttons) do
         local installed = self:IsModuleActive(id)
         local selected = id == self.page
@@ -2918,6 +3045,10 @@ function Lib:UpdateSidebar()
         tab.selected = selected
         if tab.wash then
             if selected and installed then
+                PaintSidebar(tab.wash, side.installedWash[1], side.installedWash[2], side.installedWash[3], side.installedWash[4])
+                tab.wash:Show()
+            elseif selected and not installed then
+                PaintSidebar(tab.wash, side.missingWash[1], side.missingWash[2], side.missingWash[3], side.missingWash[4])
                 tab.wash:Show()
             else
                 tab.wash:Hide()
@@ -2925,6 +3056,10 @@ function Lib:UpdateSidebar()
         end
         if tab.mark then
             if selected and installed then
+                PaintSidebar(tab.mark, GOLD[1], GOLD[2], GOLD[3], 1)
+                tab.mark:Show()
+            elseif selected and not installed then
+                PaintSidebar(tab.mark, side.missingMark[1], side.missingMark[2], side.missingMark[3], side.missingMark[4])
                 tab.mark:Show()
             else
                 tab.mark:Hide()
@@ -2932,12 +3067,235 @@ function Lib:UpdateSidebar()
         end
         local label = tab.label
         if label then
-            if not installed then
-                label:SetTextColor(0.42, 0.45, 0.50)
+            if selected and not installed then
+                label:SetTextColor(side.missingLabel[1], side.missingLabel[2], side.missingLabel[3])
+            elseif not installed then
+                label:SetTextColor(side.missingIdle[1], side.missingIdle[2], side.missingIdle[3])
             elseif selected then
                 label:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
             else
-                label:SetTextColor(0.82, 0.82, 0.85)
+                label:SetTextColor(side.installedIdle[1], side.installedIdle[2], side.installedIdle[3])
+            end
+        end
+    end
+end
+
+function Lib:AnchorSidebar()
+    local frame = self.frame
+    local sidebar = self.navBg or self.sidebar
+    if not frame or not sidebar then
+        return
+    end
+    sidebar:ClearAllPoints()
+    sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -76)
+    sidebar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 12, 48)
+    sidebar:SetWidth(176)
+    if sidebar.SetClipsChildren then
+        sidebar:SetClipsChildren(true)
+    end
+    local bg = self.sideBg
+    if bg and bg.ClearAllPoints then
+        bg:ClearAllPoints()
+        bg:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -76)
+        bg:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", 188, 48)
+    end
+    local divider = self.sideDivider
+    if divider and divider.ClearAllPoints then
+        divider:ClearAllPoints()
+        divider:SetWidth(1)
+        divider:SetPoint("TOPLEFT", frame, "TOPLEFT", DIVIDER_X, -62)
+        divider:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", DIVIDER_X, 48)
+    end
+end
+
+function Lib:SidebarWheel(delta)
+    local scroll = self.navScroll or self.sidebarScroll
+    if not scroll or not scroll.SetVerticalScroll or not delta or delta == 0 then
+        return
+    end
+    local range = 0
+    if scroll.GetVerticalScrollRange then
+        range = scroll:GetVerticalScrollRange() or 0
+    end
+    if range <= 0 then
+        scroll:SetVerticalScroll(0)
+        return
+    end
+    local pos = (scroll:GetVerticalScroll() or 0) - (delta * 44)
+    if pos < 0 then
+        pos = 0
+    elseif pos > range then
+        pos = range
+    end
+    if self._navWheeling then
+        return
+    end
+    self._navWheeling = true
+    scroll:SetVerticalScroll(pos)
+    local bar = self.navBar
+    if bar and bar.SetValue and bar.GetValue and abs((bar:GetValue() or 0) - pos) > 0.5 then
+        bar:SetValue(pos)
+    end
+    self._navWheeling = false
+end
+
+function Lib:BuildSidebarChrome(sidebar)
+    if self.navScroll or not sidebar then
+        return
+    end
+    if not self._sidebarReset then
+        self._sidebarReset = true
+        local old = { sidebar:GetChildren() }
+        for i = 1, #old do
+            local child = old[i]
+            if child and child.Hide then
+                child:Hide()
+                if child.SetParent then
+                    child:SetParent(nil)
+                end
+            end
+        end
+    end
+    local navScroll = CreateFrame("ScrollFrame", "XiusUISettingsLibNavScroll", sidebar, "UIPanelScrollFrameTemplate")
+    navScroll:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 2, -2)
+    navScroll:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -18, 2)
+    if navScroll.SetClipsChildren then
+        navScroll:SetClipsChildren(true)
+    end
+    if navScroll.EnableMouseWheel then
+        navScroll:EnableMouseWheel(true)
+    end
+    local navChild = CreateFrame("Frame", nil, navScroll)
+    navChild:SetSize(150, 20)
+    navScroll:SetScrollChild(navChild)
+    if navChild.EnableMouse then
+        navChild:EnableMouse(true)
+    end
+    if navChild.EnableMouseWheel then
+        navChild:EnableMouseWheel(true)
+        navChild:SetScript("OnMouseWheel", function(_, delta)
+            Lib:SidebarWheel(delta)
+        end)
+    end
+    local barName = navScroll:GetName()
+    local bar = navScroll.ScrollBar or (barName and _G[barName .. "ScrollBar"])
+    if bar then
+        bar:SetParent(sidebar)
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPRIGHT", sidebar, "TOPRIGHT", -2, -20)
+        bar:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -2, 20)
+        bar:SetScript("OnValueChanged", function(_, value)
+            if Lib._navWheeling then
+                return
+            end
+            if navScroll.SetVerticalScroll then
+                navScroll:SetVerticalScroll(tonumber(value) or 0)
+            end
+        end)
+        local function Tint(region)
+            if region and region.SetVertexColor then
+                region:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 1)
+            end
+        end
+        if bar.GetThumbTexture then
+            Tint(bar:GetThumbTexture())
+        end
+        local up = bar.ScrollUpButton or (barName and _G[barName .. "ScrollBarScrollUpButton"])
+        local down = bar.ScrollDownButton or (barName and _G[barName .. "ScrollBarScrollDownButton"])
+        if up and up.GetNormalTexture then
+            Tint(up:GetNormalTexture())
+        end
+        if down and down.GetNormalTexture then
+            Tint(down:GetNormalTexture())
+        end
+        bar:Hide()
+    end
+    self.navBg = sidebar
+    self.navScroll = navScroll
+    self.sidebarScroll = navScroll
+    self.navChild = navChild
+    self.navBar = bar
+    self.sideContent = navChild
+end
+
+function Lib:SyncSidebar()
+    local sidebar = self.navBg or self.sidebar
+    local scroll = self.navScroll or self.sidebarScroll
+    local child = self.navChild or self.sideContent
+    if not sidebar or not scroll or not child then
+        return
+    end
+    local viewH = scroll:GetHeight() or 0
+    if viewH < 1 and self.frame and self.frame.GetHeight then
+        viewH = (self.frame:GetHeight() or 0) - 76 - 48
+    end
+    if viewH < 1 then
+        return
+    end
+    local childH = child:GetHeight() or 0
+    local overflow = childH > viewH + 1
+    local anchorsChanged = self.navOverflow ~= overflow
+    if anchorsChanged then
+        self.navOverflow = overflow and true or false
+        scroll:ClearAllPoints()
+        scroll:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 2, -2)
+        if overflow then
+            scroll:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -18, 2)
+        else
+            scroll:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -4, 2)
+        end
+    end
+    local viewW = scroll:GetWidth()
+    if anchorsChanged or not viewW or viewW < 40 then
+        local sideW = sidebar:GetWidth()
+        if not sideW or sideW < 40 then
+            sideW = 176
+        end
+        viewW = sideW - (overflow and 22 or 8)
+    end
+    if viewW < 40 then
+        viewW = 40
+    end
+    child:SetWidth(viewW)
+    if scroll.UpdateScrollChildRect then
+        scroll:UpdateScrollChildRect()
+    end
+    local range = 0
+    if scroll.GetVerticalScrollRange then
+        range = scroll:GetVerticalScrollRange() or 0
+    end
+    if range < 0 then
+        range = 0
+    end
+    local bar = self.navBar
+    if bar then
+        if overflow then
+            local maxVal = range
+            if maxVal < 1 then
+                maxVal = childH - viewH
+            end
+            if maxVal < 1 then
+                maxVal = 1
+            end
+            if bar.SetMinMaxValues then
+                bar:SetMinMaxValues(0, maxVal)
+            end
+            bar:Show()
+        else
+            bar:Hide()
+        end
+    end
+    if scroll.GetVerticalScroll and scroll.SetVerticalScroll then
+        local pos = scroll:GetVerticalScroll() or 0
+        if not overflow then
+            scroll:SetVerticalScroll(0)
+            if bar and bar.SetValue then
+                bar:SetValue(0)
+            end
+        elseif pos > range then
+            scroll:SetVerticalScroll(range)
+            if bar and bar.SetValue then
+                bar:SetValue(range)
             end
         end
     end
@@ -2948,16 +3306,30 @@ function Lib:RebuildSidebar()
     if not sidebar then
         return
     end
+    self.navBg = sidebar
+    self:AnchorSidebar()
+    if sidebar.EnableMouseWheel then
+        sidebar:EnableMouseWheel(true)
+        if not sidebar._xiusWheel then
+            sidebar._xiusWheel = true
+            sidebar:SetScript("OnMouseWheel", function(_, delta)
+                Lib:SidebarWheel(delta)
+            end)
+        end
+    end
     if self.sideButtons then
         self:UpdateSidebar()
+        self:SyncSidebar()
         return
     end
-    local content = self.sideContent
-    if not content then
-        content = CreateFrame("Frame", nil, sidebar)
-        content:SetAllPoints()
-        self.sideContent = content
+    if not self.navScroll then
+        self:BuildSidebarChrome(sidebar)
     end
+    local content = self.navChild
+    if not content then
+        return
+    end
+    self.sideContent = content
     local buttons = {}
     self.sideButtons = buttons
     local y = 0
@@ -2981,9 +3353,10 @@ function Lib:RebuildSidebar()
             tab:SetHeight(20)
             tab:SetPoint("TOPLEFT", content, "TOPLEFT", 26, y)
             tab:SetPoint("TOPRIGHT", content, "TOPRIGHT", -6, y)
+            local side = ns.SIDEBAR
             local wash = tab:CreateTexture(nil, "BACKGROUND")
             wash:SetAllPoints()
-            PaintSidebar(wash, 0.22, 0.18, 0.08, 0.55)
+            PaintSidebar(wash, side.installedWash[1], side.installedWash[2], side.installedWash[3], side.installedWash[4])
             wash:Hide()
             local mark = tab:CreateTexture(nil, "ARTWORK")
             mark:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, -2)
@@ -3008,6 +3381,12 @@ function Lib:RebuildSidebar()
             tab:SetScript("OnEnter", function(self)
                 if self.installed and not self.selected and self.label then
                     self.label:SetTextColor(1, 1, 1)
+                elseif (not self.installed) and self.selected and self.label then
+                    local c = ns.SIDEBAR.missingLabel
+                    self.label:SetTextColor(c[1], c[2], c[3])
+                elseif (not self.installed) and self.label then
+                    local c = ns.SIDEBAR.missingLabel
+                    self.label:SetTextColor(c[1] * 0.92, c[2] * 0.92, c[3] * 0.92)
                 end
             end)
             tab:SetScript("OnLeave", function(self)
@@ -3015,12 +3394,15 @@ function Lib:RebuildSidebar()
                 if not text then
                     return
                 end
-                if not self.installed then
-                    text:SetTextColor(0.42, 0.45, 0.50)
+                local c = ns.SIDEBAR
+                if self.selected and not self.installed then
+                    text:SetTextColor(c.missingLabel[1], c.missingLabel[2], c.missingLabel[3])
+                elseif not self.installed then
+                    text:SetTextColor(c.missingIdle[1], c.missingIdle[2], c.missingIdle[3])
                 elseif self.selected then
                     text:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
                 else
-                    text:SetTextColor(0.82, 0.82, 0.85)
+                    text:SetTextColor(c.installedIdle[1], c.installedIdle[2], c.installedIdle[3])
                 end
             end)
             tab:SetScript("OnClick", function()
@@ -3028,10 +3410,22 @@ function Lib:RebuildSidebar()
                 Lib.mode = "modules"
                 Lib:ShowPage(itemId)
             end)
+            if tab.EnableMouseWheel then
+                tab:EnableMouseWheel(true)
+                tab:SetScript("OnMouseWheel", function(_, delta)
+                    Lib:SidebarWheel(delta)
+                end)
+            end
             y = y - 22
         end
     end
+    local listHeight = 12 - y
+    if listHeight < 1 then
+        listHeight = 1
+    end
+    content:SetHeight(listHeight)
     self:UpdateSidebar()
+    self:SyncSidebar()
 end
 
 local function FooterButton(parent, text, width)
@@ -3218,11 +3612,16 @@ function Lib:CreateWindow()
         end
     end)
     frame:SetScript("OnDragStart", function(self)
+        if FramesInCombat() then
+            return
+        end
         self:StartMoving()
     end)
     frame:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
-        Lib:SaveWindow()
+        if not FramesInCombat() then
+            Lib:SaveWindow()
+        end
     end)
     frame:SetScript("OnShow", function(self)
         if self.SetTitle then
@@ -3246,6 +3645,10 @@ function Lib:CreateWindow()
     frame:HookScript("OnHide", function()
         Lib:CloseDropdownMenu()
         Lib:SetFramesUnlocked(false)
+        -- Releasing move lock and menus on hide avoids leftover DIALOG/TOOLTIP input.
+        if Lib.menuCatcher and Lib.menuCatcher:IsShown() then
+            Lib.menuCatcher:Hide()
+        end
     end)
     if frame.SetTitle then
         pcall(frame.SetTitle, frame, "Xius Core")
@@ -3293,8 +3696,9 @@ function Lib:CreateWindow()
     end
 
     local sideBg = MakePanel(frame, "BACKGROUND", -6, 0.0, 0.0, 0.0, 0.25)
-    sideBg:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -62)
-    sideBg:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", 188, 44)
+    sideBg:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -76)
+    sideBg:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", 188, 48)
+    self.sideBg = sideBg
 
     local headerLine = MakePanel(frame, "ARTWORK", 1, 0.45, 0.35, 0.16, 0.85)
     headerLine:SetHeight(1)
@@ -3304,7 +3708,8 @@ function Lib:CreateWindow()
     local bronze = MakePanel(frame, "ARTWORK", 2, 0.45, 0.36, 0.18, 0.65)
     bronze:SetWidth(1)
     bronze:SetPoint("TOPLEFT", frame, "TOPLEFT", DIVIDER_X, -62)
-    bronze:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", DIVIDER_X, 44)
+    bronze:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", DIVIDER_X, 48)
+    self.sideDivider = bronze
 
     local search
     local searchOk = pcall(function()
@@ -3362,9 +3767,15 @@ function Lib:CreateWindow()
     self:RefreshUnlockButton()
 
     local sidebar = CreateFrame("Frame", nil, frame)
-    sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -76)
-    sidebar:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", 188, 44)
+    sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -76)
+    sidebar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 12, 48)
+    sidebar:SetWidth(176)
+    if sidebar.SetClipsChildren then
+        sidebar:SetClipsChildren(true)
+    end
     self.sidebar = sidebar
+    self.navBg = sidebar
+    self:BuildSidebarChrome(sidebar)
 
     local inset = CreateFrame("Frame", nil, frame)
     inset:SetPoint("TOPLEFT", frame, "TOPLEFT", INSET_LEFT, INSET_TOP)
@@ -3448,6 +3859,9 @@ function Lib:CreateWindow()
             child:SetWidth(width)
             Lib:ApplySearch()
         end
+        if Lib.SyncSidebar then
+            Lib:SyncSidebar()
+        end
     end
     self.FitChild = FitChild
     frame:SetScript("OnSizeChanged", FitChild)
@@ -3498,13 +3912,22 @@ function Lib:CreateWindow()
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
     grip:SetScript("OnMouseDown", function()
+        if FramesInCombat() then
+            return
+        end
         frame:StartSizing("BOTTOMRIGHT")
     end)
     grip:SetScript("OnMouseUp", function()
+        if FramesInCombat() then
+            return
+        end
         frame:StopMovingOrSizing()
         local width = scroll:GetWidth()
         if width and width > 0 then
             child:SetWidth(width)
+        end
+        if Lib.SyncSidebar then
+            Lib:SyncSidebar()
         end
         Lib:SaveWindow()
     end)

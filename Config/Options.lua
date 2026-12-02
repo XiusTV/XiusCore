@@ -132,6 +132,18 @@ function XiusUI:ApplyProfileModules()
     if marks and marks.ApplySettings then
         pcall(marks.ApplySettings, marks)
     end
+    local itsDead = modules.ItsDead
+    if itsDead and itsDead.ApplySettings then
+        pcall(itsDead.ApplySettings, itsDead)
+    elseif itsDead and itsDead.Apply then
+        pcall(itsDead.Apply, itsDead)
+    end
+    local gearSet = modules.GearSet
+    if gearSet and gearSet.ApplySettings then
+        pcall(gearSet.ApplySettings, gearSet)
+    elseif gearSet and gearSet.Apply then
+        pcall(gearSet.Apply, gearSet)
+    end
     local qol = modules.QoL
     if qol and qol.Apply then
         pcall(qol.Apply, qol)
@@ -140,7 +152,7 @@ function XiusUI:ApplyProfileModules()
     if quest and quest.SetEnabled and XiusUIDB and XiusUIDB.quest then
         pcall(quest.SetEnabled, quest, XiusUIDB.quest.enabled ~= false)
     end
-    local spell = modules.SpellRanks
+    local spell = modules.SpellUpgrade or modules.SpellRanks
     if spell and spell.ApplySettings then
         pcall(spell.ApplySettings, spell)
     end
@@ -406,6 +418,23 @@ local SLASH_PAGES = {
     xprep = "XPRep",
     marks = "Marks",
     mark = "Marks",
+    itsdead = "ItsDead",
+    dead = "ItsDead",
+    xid = "ItsDead",
+    xiusitsdead = "ItsDead",
+    gearset = "GearSet",
+    gear = "GearSet",
+    xgs = "GearSet",
+    xiusgearset = "GearSet",
+    instances = "Instances",
+    instance = "Instances",
+    dungeon = "Instances",
+    dungeons = "Instances",
+    xi = "Instances",
+    xiusinstances = "Instances",
+    debug = "Debug",
+    xdebug = "Debug",
+    xiusdebug = "Debug",
     quest = "QoL",
     quests = "QoL",
     qlc = "QoL",
@@ -416,10 +445,11 @@ local SLASH_PAGES = {
     streak = "KillStreak",
     kill = "KillStreak",
     killstreak = "KillStreak",
-    spell = "SpellRanks",
-    spells = "SpellRanks",
-    ranks = "SpellRanks",
-    spellranks = "SpellRanks",
+    spell = "SpellUpgrade",
+    spells = "SpellUpgrade",
+    ranks = "SpellUpgrade",
+    spellranks = "SpellUpgrade",
+    spellupgrade = "SpellUpgrade",
     layer = "LayerSwap",
     layers = "LayerSwap",
     layerswap = "LayerSwap",
@@ -427,11 +457,28 @@ local SLASH_PAGES = {
     tooltip = "Tooltip",
     tooltips = "Tooltip",
     tip = "Tooltip",
+    flight = "FlightMap",
+    flightmap = "FlightMap",
+    usage = "Usage",
+    -- Standard Xius slash names also work as /xius <name>.
+    xthreat = "Threat",
+    xxp = "XPRep",
+    xmark = "Marks",
+    xdead = "ItsDead",
+    xgear = "GearSet",
+    xinst = "Instances",
+    xbug = "Debug",
+    xgfx = "Graphics",
+    xkill = "KillStreak",
+    xspell = "SpellUpgrade",
+    xlayer = "LayerSwap",
 }
 
 SLASH_XIUSUI1 = "/xius"
+-- Legacy aliases stay bound silently so old macros keep working.
 SLASH_XIUSUI2 = "/xiusui"
 SLASH_XIUSUI3 = "/xiuscore"
+SLASH_XIUSUI4 = "/xc"
 SlashCmdList.XIUSUI = function(message)
     local Lib = SettingsLib()
     if not Lib or not Lib.Open then
@@ -455,6 +502,14 @@ SlashCmdList.XIUSUI = function(message)
         else
             Lib:Open("Threat")
         end
+    elseif text == "its dead" or text == "it's dead" or text == "itsdead" then
+        Lib:Open("ItsDead")
+    elseif text == "gear set" or text == "gearset" then
+        Lib:Open("GearSet")
+    elseif text == "instances" or text == "instance" or text == "xi" then
+        Lib:Open("Instances")
+    elseif text == "debug" or text == "xdebug" or text == "xius debug" then
+        Lib:Open("Debug")
     elseif text == "gold" then
         local gold = XiusUI.modules and XiusUI.modules.AccountGold
         if gold and gold.PrintDiagnostics then
@@ -465,7 +520,7 @@ SlashCmdList.XIUSUI = function(message)
     elseif SLASH_PAGES[text] then
         Lib:Open(SLASH_PAGES[text])
     elseif text == "help" then
-        XiusUI:Print("Commands: /xius, /xiuscore, /xius unlock, /xius lock, /xius gold, /xius threat, /xius xp, /xius marks, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer.")
+        XiusUI:Print("Commands: /xius, /xius unlock, /xius lock, /xius gold, /xius threat, /xius xp, /xius marks, /xius itsdead, /xius dead, /xius gearset, /xius gear, /xius instances, /xius debug, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer, /xius flight, /xius tooltip, /xius usage, /xusage.")
     else
         Lib:Open()
     end

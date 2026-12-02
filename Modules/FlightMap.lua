@@ -200,20 +200,25 @@ function FM:GetDB()
     local core = CoreDB()
     if type(core.flightMap) ~= "table" then
         core.flightMap = {}
+        self._dbReady = nil
     end
     local db = core.flightMap
-    for key, defaultVal in pairs(DEFAULTS) do
-        if db[key] == nil then
-            db[key] = defaultVal
+    if self._dbReady ~= db then
+        for key, defaultVal in pairs(DEFAULTS) do
+            if db[key] == nil then
+                db[key] = defaultVal
+            end
         end
+        db.maxZoom = Clamp(SafeNumber(db.maxZoom, DEFAULTS.maxZoom), 1.5, 3.0)
+        self._dbReady = db
     end
-    db.maxZoom = Clamp(SafeNumber(db.maxZoom, DEFAULTS.maxZoom), 1.5, 3.0)
     return db
 end
 
 function FM:ResetDefaults()
     local core = CoreDB()
     core.flightMap = {}
+    self._dbReady = nil
     local db = self:GetDB()
     for key, defaultVal in pairs(DEFAULTS) do
         db[key] = defaultVal
@@ -737,12 +742,15 @@ end
 --------------------------------------------------------------------------------
 
 local function ReparentRouteLines()
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
     local taxiFrame = _G.TaxiFrame
     local taxiRouteMap = _G.TaxiRouteMap
     if not (taxiFrame and taxiState.routeFrame) then
         return
     end
-    local numRegions = taxiFrame:GetNumRegions() or 0
+    local numRegions = SafeNumber(taxiFrame:GetNumRegions(), 0) or 0
     for i = 1, numRegions do
         local region = select(i, taxiFrame:GetRegions())
         if region and region ~= _G.TaxiMap and region ~= taxiRouteMap and region.GetObjectType and region:GetObjectType() == "Texture" then
@@ -764,10 +772,22 @@ local function ReparentRouteLines()
     end
 end
 
-local function SyncTaxiPins(zoom)
+local function SyncTaxiPins(zoom, force)
     local taxiMap = _G.TaxiMap
     if not (taxiMap and taxiState.pinFrame and NumTaxiNodes) then
         return
+    end
+    -- Reparenting taxi buttons is protected; skip while locked down.
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
+    -- While dragging/zooming, throttle pin layout (~20 Hz) unless force=true.
+    if not force and (taxiState.dragging or taxiState.animating) then
+        local now = GetTime and SafeNumber(GetTime(), 0) or 0
+        if taxiState._lastPinSync and (now - taxiState._lastPinSync) < 0.05 then
+            return
+        end
+        taxiState._lastPinSync = now
     end
     local db = FM:GetDB()
     local numNodes = SafeNumber(NumTaxiNodes(), 0) or 0
@@ -866,12 +886,18 @@ local function StopViewportMotion()
 end
 
 local function ViewportOnUpdate(_, elapsed)
+    elapsed = SafeNumber(elapsed, 0) or 0
     if taxiState.dragging then
-        local scale = taxiState.viewport:GetEffectiveScale()
+        local scale = SafeNumber(taxiState.viewport:GetEffectiveScale(), 1)
         if not scale or scale <= 0 then
             scale = 1
         end
-        local cx, cy = GetCursorPosition()
+        local rawCX, rawCY = GetCursorPosition()
+        local cx = SafeNumber(rawCX)
+        local cy = SafeNumber(rawCY)
+        if not cx or not cy then
+            return
+        end
         cx = cx / scale
         cy = cy / scale
         local dx = cx - taxiState.dragStartCX
@@ -898,8 +924,9 @@ local function ViewportOnUpdate(_, elapsed)
                 nextPanX = taxiState.zoomFocusU * nextZoom - taxiState.zoomCursorX
                 nextPanY = taxiState.zoomFocusV * nextZoom - taxiState.zoomCursorY
             end
-            ApplyZoomAndPan(nextZoom, nextPanX, nextPanY)
             StopViewportMotion()
+            ApplyZoomAndPan(nextZoom, nextPanX, nextPanY)
+            SyncTaxiPins(nextZoom, true)
         else
             if taxiState.targetZoom <= ZOOM_MIN + 0.001 then
                 nextPanX = taxiState.panX + (0 - taxiState.panX) * t
@@ -1247,6 +1274,9 @@ local function EnsureTaxiFrameBuilt()
 end
 
 local function AttachTaxiMapToCanvas(attach)
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
     local taxiMap = _G.TaxiMap
     local taxiRouteMap = _G.TaxiRouteMap
     if not (taxiMap and taxiState.initialized) then

@@ -75,36 +75,83 @@ local inspectTimerGen = 0
 -- Helpers & SavedVariables
 --------------------------------------------------------------------------------
 
-local function IsSecret(value)
-    if value == nil then
-        return false
+function UT:SecretSvc()
+    if self.secrets == nil and XiusCore and XiusCore.UseService then
+        self.secrets = XiusCore:UseService("SecretValue") or false
     end
-    if XiusUI and XiusUI.Hidden then
-        return XiusUI:Hidden(value)
+    if self.secrets then
+        return self.secrets
     end
-    if issecretvalue then
-        local ok, secret = pcall(issecretvalue, value)
-        if ok and secret then
-            return true
-        end
+end
+
+function UT:InCombat()
+    if self.combat == nil and XiusCore and XiusCore.UseService then
+        self.combat = XiusCore:UseService("CombatGate") or false
     end
-    if canaccessvalue then
-        local ok, allowed = pcall(canaccessvalue, value)
-        if ok and not allowed then
+    if self.combat and self.combat.InCombat then
+        return self.combat:InCombat()
+    end
+    if InCombatLockdown then
+        local ok, locked = pcall(InCombatLockdown)
+        if not ok or (XiusCore.Hidden and XiusCore:Hidden(locked)) or locked == true then
             return true
         end
     end
     return false
 end
 
+local function IsSecret(value)
+    local svc = UT:SecretSvc()
+    if svc then
+        return svc:IsSecret(value)
+    end
+    if issecretvalue then
+        local ok, secret = pcall(issecretvalue, value)
+        if ok then
+            if secret then
+                return true
+            end
+        elseif type(secret) == "string" and string.find(secret, "secret", 1, true) then
+            return true
+        end
+    end
+    if canaccessvalue then
+        local ok, can = pcall(canaccessvalue, value)
+        if ok and not can then
+            return true
+        end
+        if not ok and type(can) == "string" and string.find(can, "secret", 1, true) then
+            return true
+        end
+    end
+    if XiusUI and XiusUI.Hidden then
+        return XiusUI:Hidden(value)
+    end
+    return false
+end
+
 local function SafeString(value)
-    if IsSecret(value) or type(value) ~= "string" or value == "" then
+    local svc = UT:SecretSvc()
+    local text
+    if svc then
+        text = svc:ReadableString(value, "")
+    elseif IsSecret(value) then
+        text = ""
+    else
+        local ok, kind = pcall(type, value)
+        text = (ok and kind == "string") and value or ""
+    end
+    if text == "" then
         return nil
     end
-    return value
+    return text
 end
 
 local function SafeNumber(value, fallback)
+    local svc = UT:SecretSvc()
+    if svc then
+        return svc:ReadableNumber(value, fallback)
+    end
     if IsSecret(value) then
         return fallback
     end
@@ -352,7 +399,8 @@ end
 --------------------------------------------------------------------------------
 
 local function StripColorCodes(text)
-    if type(text) ~= "string" then
+    text = SafeString(text)
+    if not text then
         return ""
     end
     text = gsub(text, "|c%x%x%x%x%x%x%x%x", "")
@@ -398,11 +446,8 @@ local function IsSameGuildAsPlayer(guildName, unitGuildRealm)
 end
 
 local function InsertGuildLine(tooltip, text, r, g, b)
-    if InCombatLockdown then
-        local ok, locked = pcall(InCombatLockdown)
-        if not ok or IsSecret(locked) or locked == true then
-            return
-        end
+    if UT:InCombat() then
+        return
     end
     local okNum, rawNumLines = pcall(tooltip.NumLines, tooltip)
     local numLines = okNum and SafeNumber(rawNumLines, 0) or 0
@@ -416,7 +461,11 @@ local function InsertGuildLine(tooltip, text, r, g, b)
         return
     end
 
-    local tipName = tooltip.GetName and SafeString(tooltip:GetName()) or "GameTooltip"
+    local tipName = "GameTooltip"
+    if tooltip.GetName then
+        local okName, rawName = pcall(tooltip.GetName, tooltip)
+        tipName = (okName and SafeString(rawName)) or "GameTooltip"
+    end
 
     -- Check whether any existing line from 2..numLines displays right-hand text
     -- so the newly added bottom slot initializes both Left and Right FontStrings.
@@ -445,11 +494,8 @@ local function InsertGuildLine(tooltip, text, r, g, b)
         if srcLeft and dstLeft then
             local okText, lText = pcall(srcLeft.GetText, srcLeft)
             local okCol, lr, lg, lb, la = pcall(srcLeft.GetTextColor, srcLeft)
-            if okText and not IsSecret(lText) then
-                pcall(dstLeft.SetText, dstLeft, lText or "")
-            else
-                pcall(dstLeft.SetText, dstLeft, "")
-            end
+            local safeLeft = okText and SafeString(lText) or nil
+            pcall(dstLeft.SetText, dstLeft, safeLeft or "")
             if okCol and not IsSecret(lr) and not IsSecret(lg) and not IsSecret(lb) and not IsSecret(la) then
                 pcall(dstLeft.SetTextColor, dstLeft, SafeNumber(lr, 1), SafeNumber(lg, 1), SafeNumber(lb, 1), SafeNumber(la, 1))
             end
@@ -464,11 +510,8 @@ local function InsertGuildLine(tooltip, text, r, g, b)
             if srcRight and srcRight:IsShown() then
                 local okText, rText = pcall(srcRight.GetText, srcRight)
                 local okCol, rr, rg, rb, ra = pcall(srcRight.GetTextColor, srcRight)
-                if okText and not IsSecret(rText) then
-                    pcall(dstRight.SetText, dstRight, rText or "")
-                else
-                    pcall(dstRight.SetText, dstRight, "")
-                end
+                local safeRight = okText and SafeString(rText) or nil
+                pcall(dstRight.SetText, dstRight, safeRight or "")
                 if okCol and not IsSecret(rr) and not IsSecret(rg) and not IsSecret(rb) and not IsSecret(ra) then
                     pcall(dstRight.SetTextColor, dstRight, SafeNumber(rr, 1), SafeNumber(rg, 1), SafeNumber(rb, 1), SafeNumber(ra, 1))
                 end
@@ -501,7 +544,8 @@ local function ApplyGuildLineToTooltip(tooltip, db, guildName, guildRankName, gu
         return
     end
 
-    local line2 = _G["GameTooltipTextLeft2"]
+    local tipName = tooltip.GetName and SafeString(tooltip:GetName()) or "GameTooltip"
+    local line2 = _G[tipName .. "TextLeft2"]
     if line2 and line2.GetText then
         local okLine2, rawLine2 = pcall(line2.GetText, line2)
         if okLine2 then
@@ -768,10 +812,23 @@ end
 -- Tooltip Post-Call Hook
 --------------------------------------------------------------------------------
 
+local inTooltipPostCall = false
+
 local function OnUnitTooltipPostCall(tooltip, data)
+    -- Re-entrancy guard: never nest tooltip work (prevents C stack overflows).
+    if inTooltipPostCall then
+        return
+    end
     local gameTooltip = _G.GameTooltip
     if not gameTooltip or tooltip ~= gameTooltip then
         return
+    end
+    -- Ignore forbidden / hidden scan tooltips. IsForbidden can hand back a secret.
+    if tooltip.IsForbidden then
+        local okForbidden, forbidden = pcall(tooltip.IsForbidden, tooltip)
+        if not okForbidden or IsSecret(forbidden) or forbidden then
+            return
+        end
     end
 
     local db = UT:GetDB()
@@ -779,34 +836,44 @@ local function OnUnitTooltipPostCall(tooltip, data)
         return
     end
 
-    local unit = GetTooltipUnit(tooltip)
-    if not unit or not SafeUnitIsPlayer(unit) then
-        return
-    end
-
-    local fullName = GetNormalizedUnitFullName(unit)
-    local guildName, guildRankName, guildRealm = SafeGetGuildInfo(unit)
-
-    if guildName then
-        if fullName then
-            StoreGuildCache(fullName, guildName, guildRankName, guildRealm)
+    inTooltipPostCall = true
+    local ok, err = pcall(function()
+        local unit = GetTooltipUnit(tooltip)
+        if not unit or not SafeUnitIsPlayer(unit) then
+            return
         end
-        ApplyGuildLineToTooltip(tooltip, db, guildName, guildRankName, guildRealm)
-        return
-    end
 
-    -- Fallback 1: check session guild cache
-    local cached = fullName and guildCache[fullName]
-    if cached and cached.guild then
-        ApplyGuildLineToTooltip(tooltip, db, cached.guild, cached.rank, cached.realm)
-        return
-    end
+        local fullName = GetNormalizedUnitFullName(unit)
+        local guildName, guildRankName, guildRealm = SafeGetGuildInfo(unit)
 
-    -- Fallback 2: queue background inspect for out-of-range party/raid members
-    if fullName and IsGroupMember(unit) and SafeCanInspect(unit) then
-        local guid = SafeUnitGUID(unit)
-        if guid then
-            QueueGroupInspect(unit, guid, fullName)
+        if guildName then
+            if fullName then
+                StoreGuildCache(fullName, guildName, guildRankName, guildRealm)
+            end
+            ApplyGuildLineToTooltip(tooltip, db, guildName, guildRankName, guildRealm)
+            return
+        end
+
+        -- Fallback 1: check session guild cache
+        local cached = fullName and guildCache[fullName]
+        if cached and cached.guild then
+            ApplyGuildLineToTooltip(tooltip, db, cached.guild, cached.rank, cached.realm)
+            return
+        end
+
+        -- Fallback 2: queue background inspect for out-of-range party/raid members
+        if fullName and IsGroupMember(unit) and SafeCanInspect(unit) then
+            local guid = SafeUnitGUID(unit)
+            if guid then
+                QueueGroupInspect(unit, guid, fullName)
+            end
+        end
+    end)
+    inTooltipPostCall = false
+    if not ok and err then
+        -- Swallow to avoid tooltip handler storms; surface once via default handler if available.
+        if geterrorhandler then
+            pcall(geterrorhandler(), err)
         end
     end
 end
@@ -821,11 +888,10 @@ local function EnsureTooltipHook()
     if hookInstalled then
         return
     end
-    local processor = _G.TooltipDataProcessor
-    local enumTypes = _G.Enum and _G.Enum.TooltipDataType
-    if processor and processor.AddTooltipPostCall and enumTypes and enumTypes.Unit then
-        processor.AddTooltipPostCall(enumTypes.Unit, OnUnitTooltipPostCall)
-        hookInstalled = true
+    if XiusCore and XiusCore.AddUnitTooltipHandler then
+        if XiusCore:AddUnitTooltipHandler("XiusCore.UnitGuild", 50, OnUnitTooltipPostCall) then
+            hookInstalled = true
+        end
     end
 end
 
