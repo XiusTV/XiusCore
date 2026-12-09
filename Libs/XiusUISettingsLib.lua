@@ -1,13 +1,13 @@
 local addonName, ns = ...
 
 --[[
-    XiusUISettingsLib
-    One shared settings window for Xius UI and the standalone Xius addons.
+    XiusCore Settings Library
+    One shared settings window for Xius Core and all Xius suite addons.
     Drop this file into any Xius addon. The first copy to load wins.
     A newer VERSION replaces an older copy.
 ]]
 
-local VERSION = 26
+local VERSION = 27
 
 local pairs = pairs
 local type = type
@@ -61,32 +61,114 @@ local MUTED = { 110 / 255, 115 / 255, 128 / 255, 1 }
 Lib.GOLD = GOLD
 Lib.CHARCOAL = { 0.07, 0.06, 0.06, 0.96 }
 
-function Lib:ApplyDarkBackdrop(frame, withGoldBorder)
-    if type(frame) ~= "table" or not frame.SetBackdrop then
+local function IsSecretBackdropMetric(frame)
+    if type(frame) ~= "table" then
+        return true
+    end
+    if frame.GetWidth then
+        local ok, w = pcall(frame.GetWidth, frame)
+        if not ok or (issecretvalue and issecretvalue(w)) or type(w) ~= "number" or w ~= w then
+            return true
+        end
+    end
+    if frame.GetHeight then
+        local ok, h = pcall(frame.GetHeight, frame)
+        if not ok or (issecretvalue and issecretvalue(h)) or type(h) ~= "number" or h ~= h then
+            return true
+        end
+    end
+    if frame.GetEffectiveScale then
+        local ok, sc = pcall(frame.GetEffectiveScale, frame)
+        if not ok or (issecretvalue and issecretvalue(sc)) or type(sc) ~= "number" or sc ~= sc or sc <= 0 then
+            return true
+        end
+    end
+    return false
+end
+
+function Lib:HasReadableSize(frame)
+    if IsSecretBackdropMetric(frame) then
         return false
     end
+    if frame.GetWidth then
+        local ok, w = pcall(frame.GetWidth, frame)
+        if not ok or type(w) ~= "number" or w <= 0 then
+            return false
+        end
+    end
+    if frame.GetHeight then
+        local ok, h = pcall(frame.GetHeight, frame)
+        if not ok or type(h) ~= "number" or h <= 0 then
+            return false
+        end
+    end
+    return true
+end
+
+function Lib:GuardBackdrop(frame)
+    if type(frame) ~= "table" or frame._xiusBackdropGuarded then
+        return frame
+    end
+    if XiusCore and XiusCore.GuardBackdrop then
+        return XiusCore:GuardBackdrop(frame)
+    end
+    frame._xiusBackdropGuarded = true
+    if type(frame.SetupTextureCoordinates) == "function" then
+        local origSetup = frame.SetupTextureCoordinates
+        frame.SetupTextureCoordinates = function(self, ...)
+            if IsSecretBackdropMetric(self) then
+                return
+            end
+            return origSetup(self, ...)
+        end
+    end
+    if type(frame.OnBackdropSizeChanged) == "function" then
+        local origSize = frame.OnBackdropSizeChanged
+        frame.OnBackdropSizeChanged = function(self, ...)
+            if IsSecretBackdropMetric(self) then
+                return
+            end
+            return origSize(self, ...)
+        end
+    end
+    return frame
+end
+
+function Lib:ApplyDarkBackdrop(frame, withGoldBorder)
+    if type(frame) ~= "table" then
+        return false
+    end
+    -- Never backdrop GameTooltip or a secret-sized / opposing-anchored Blizzard widget.
+    if (XiusCore and XiusCore.CanSkinFrame and not XiusCore:CanSkinFrame(frame))
+        or not self:HasReadableSize(frame) then
+        if XiusUI and XiusUI.Media and XiusUI.Media.Paint then
+            XiusUI.Media:Paint(frame)
+        end
+        return false
+    end
+    if not frame.SetBackdrop then
+        if XiusUI and XiusUI.Media and XiusUI.Media.Paint then
+            XiusUI.Media:Paint(frame)
+        end
+        return false
+    end
+    self:GuardBackdrop(frame)
     local gold = self.GOLD or GOLD
     local charcoal = self.CHARCOAL
+    frame:SetBackdrop({
+        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true,
+        tileSize = 32,
+        edgeSize = withGoldBorder and 12 or 10,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
     if withGoldBorder then
-        frame:SetBackdrop({
-            bgFile = "Interface\\Buttons\\WHITE8X8",
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            tile = false,
-            edgeSize = 12,
-            insets = { left = 3, right = 3, top = 3, bottom = 3 },
-        })
-        frame:SetBackdropColor(charcoal[1], charcoal[2], charcoal[3], charcoal[4] or 0.96)
-        frame:SetBackdropBorderColor(gold[1], gold[2], gold[3], 0.85)
+        frame:SetBackdropColor(charcoal[1], charcoal[2], charcoal[3], charcoal[4] or 0.94)
+        frame:SetBackdropBorderColor(gold[1], gold[2], gold[3], 0.90)
     else
-        frame:SetBackdrop({
-            bgFile = "Interface\\Buttons\\WHITE8X8",
-            edgeFile = "Interface\\Buttons\\WHITE8X8",
-            tile = false,
-            edgeSize = 1,
-            insets = { left = 1, right = 1, top = 1, bottom = 1 },
-        })
-        frame:SetBackdropColor(0.06, 0.06, 0.08, 0.98)
-        frame:SetBackdropBorderColor(0.45, 0.35, 0.16, 0.9)
+        frame:SetBackdropColor(0.06, 0.06, 0.08, 0.95)
+        frame:SetBackdropBorderColor(0.82, 0.66, 0.26, 0.90)
     end
     return true
 end
@@ -158,15 +240,14 @@ Lib.catalog = {
         url = "https://www.curseforge.com/wow/addons/xius-gear-set/",
         addon = "XiusGearSet",
     },
-    Instances = {
-        id = "Instances",
-        menuTitle = "Instances",
-        title = "Xius Instances",
+    Maps = {
+        id = "Maps",
+        menuTitle = "Maps",
+        title = "Xius Maps",
         group = "Utilities & System",
-        order = 57,
-        description = "Dungeon maps, boss pins, and recommended routes for instances. Type /xinst or /xius instances.",
-        url = "https://www.curseforge.com/wow/addons/xius-instances/",
-        addon = "XiusInstances",
+        order = 44,
+        description = "Unified World Map, Flight Map, Gathering Nodes, Dungeon/Raid/Battleground Maps, Boss Loot & Route Browser. Type /xmap or /xinst.",
+        addon = "XiusMaps",
     },
     Debug = {
         id = "Debug",
@@ -279,14 +360,14 @@ Lib.catalog = {
         group = "Info",
         order = 90,
         builtin = true,
-        description = "Credits, version, and the Twitch channel for Xius Core.",
+        description = "Author, version, Twitch, and GitHub links for Xius Core.",
     },
 }
 
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Profiles" } },
     { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead" } },
-    { title = "Utilities & System", ids = { "QoL", "FlightMap", "Tooltip", "Graphics", "Debug", "Usage", "GearSet", "Instances", "KillStreak", "SpellUpgrade", "LayerSwap" } },
+    { title = "Utilities & System", ids = { "QoL", "Maps", "FlightMap", "Tooltip", "Graphics", "Debug", "Usage", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
     { title = "Info", ids = { "About" } },
 }
 
@@ -379,7 +460,7 @@ local TITLE_BY_ID = {
     Marks = "Marks Bar",
     ItsDead = "It's Dead",
     GearSet = "Gear Set",
-    Instances = "Instances",
+    Maps = "Maps",
     Debug = "Debug",
     Usage = "Addon Usage",
     Graphics = "Max Graphics",
@@ -502,11 +583,26 @@ function Lib:RegisterModule(spec)
     end
     NormalizeSubTabs(spec)
     self.modules[spec.id] = spec
+    if spec.id == "Maps" then
+        self.modules.FlightMap = nil
+        for i = #self.order, 1, -1 do
+            if self.order[i] == "FlightMap" then
+                table.remove(self.order, i)
+            end
+        end
+        if self.sideButtons and self.sideButtons.FlightMap and self.sideContent then
+            self.sideButtons.FlightMap:Hide()
+            self.sideButtons.FlightMap = nil
+        end
+    end
     local cached = self.pageCache and self.pageCache[spec.id]
     if cached then
         cached:Hide()
         cached:SetParent(nil)
         self.pageCache[spec.id] = nil
+    end
+    if self.searchHits then
+        wipe(self.searchHits)
     end
     if type(spec.slashCommands) == "table" then
         self:BindSlash(spec)
@@ -577,6 +673,42 @@ function Lib:UsesCoreWindow()
     return false
 end
 
+-- Keeps the right-hand scroll area inside its box. The 6px pads at the top and bottom
+-- plus clipping stop half-scrolled text and controls from showing outside the viewport.
+Lib.SCROLL_PAD = 6
+
+function Lib:PlaceScroll(topOffset)
+    local scroll = self.scroll
+    local inset = self.inset
+    if not scroll or not inset then
+        return
+    end
+    local pad = self.SCROLL_PAD
+    scroll:ClearAllPoints()
+    scroll:SetPoint("TOPLEFT", inset, "TOPLEFT", 0, -((topOffset or 46) + pad))
+    scroll:SetPoint("BOTTOMRIGHT", inset, "BOTTOMRIGHT", -22, 8 + pad)
+    if scroll.SetClipsChildren then
+        scroll:SetClipsChildren(true)
+    end
+    if self.child and self.child.SetClipsChildren then
+        self.child:SetClipsChildren(true)
+    end
+end
+
+-- The settings window always sits in the DIALOG strata and comes to the front when shown,
+-- so floating HUD bars from other Xius addons never draw over its header or borders.
+function Lib:EnforceStrata()
+    local frame = self.frame
+    if not frame then
+        return
+    end
+    frame:SetFrameStrata("DIALOG")
+    frame:SetToplevel(true)
+    if frame:IsShown() and frame.Raise then
+        frame:Raise()
+    end
+end
+
 function Lib:RefreshHost()
     if XiusUI and XiusUI.options and XiusUI.options.ApplyLibraryPolicy then
         XiusUI.options:ApplyLibraryPolicy()
@@ -638,7 +770,13 @@ function Lib:Toggle(page, subTab)
     local spec = page and self.modules and self.modules[page]
     local sameSubTab = not subTab or not spec or spec.activeSubTab == subTab
     if self.frame and self.frame:IsShown() and (not page or (self.page == page and sameSubTab)) and self.mode ~= "profiles" then
-        self.frame:Hide()
+        -- Direct Hide (not HideUIPanel): works in combat. SafeHideSettings is defined later.
+        pcall(function()
+            if self.CloseDropdownMenu then
+                self:CloseDropdownMenu()
+            end
+        end)
+        pcall(self.frame.Hide, self.frame)
         return
     end
     self:OpenModule(page, subTab)
@@ -661,16 +799,6 @@ function Lib:ResetModule(id)
     end
 end
 
-function Lib:UnlockModule(id)
-    if FramesInCombat() then
-        return
-    end
-    local spec = self.modules[id]
-    if spec then
-        self:ApplyModuleFrames(spec, true)
-    end
-end
-
 local function FramesInCombat()
     if not InCombatLockdown then
         return false
@@ -685,21 +813,126 @@ local function FramesInCombat()
     return locked and true or false
 end
 
+-- SettingsFrameTemplate's built-in X often goes through HideUIPanel, which combat blocks.
+-- A plain Hide() on this addon frame is always safe and works while fighting.
+local function SafeHideSettings(frame)
+    frame = frame or Lib.frame
+    if not frame then
+        return
+    end
+    pcall(function()
+        if Lib.CloseDropdownMenu then
+            Lib:CloseDropdownMenu()
+        end
+    end)
+    pcall(frame.Hide, frame)
+end
+
+local function WireCloseButton(btn, frame)
+    if not btn then
+        return
+    end
+    btn:SetScript("OnClick", function()
+        SafeHideSettings(frame)
+    end)
+end
+
+-- Neutralize Blizzard template close buttons and install one unprotected X that always works.
+local function InstallCombatSafeClose(frame)
+    if not frame or frame.XiusCoreClose then
+        return
+    end
+    local natives = {
+        frame.CloseButton,
+        frame.Close,
+        frame.CloseButtonNineSlice and frame.CloseButtonNineSlice.Button,
+    }
+    if frame.TitleContainer then
+        natives[#natives + 1] = frame.TitleContainer.CloseButton
+    end
+    for i = 1, #natives do
+        local native = natives[i]
+        if native then
+            pcall(function()
+                native:SetScript("OnClick", nil)
+                if native.Disable then
+                    native:Disable()
+                end
+                if native.EnableMouse then
+                    native:EnableMouse(false)
+                end
+                if native.Hide then
+                    native:Hide()
+                end
+                if native.SetAlpha then
+                    native:SetAlpha(0)
+                end
+            end)
+        end
+    end
+    local btn = CreateFrame("Button", nil, frame)
+    btn:SetSize(24, 24)
+    btn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -4)
+    btn:SetFrameLevel((frame.GetFrameLevel and frame:GetFrameLevel() or 1) + 30)
+    btn:EnableMouse(true)
+    if btn.RegisterForClicks then
+        btn:RegisterForClicks("LeftButtonUp")
+    end
+    local normal = btn:CreateTexture(nil, "ARTWORK")
+    normal:SetAllPoints()
+    normal:SetTexture("Interface\\Buttons\\UI-Panel-MinimizeButton-Up")
+    btn:SetNormalTexture(normal)
+    local pushed = btn:CreateTexture(nil, "ARTWORK")
+    pushed:SetAllPoints()
+    pushed:SetTexture("Interface\\Buttons\\UI-Panel-MinimizeButton-Down")
+    btn:SetPushedTexture(pushed)
+    local highlight = btn:CreateTexture(nil, "HIGHLIGHT")
+    highlight:SetAllPoints()
+    highlight:SetTexture("Interface\\Buttons\\UI-Panel-MinimizeButton-Highlight")
+    highlight:SetBlendMode("ADD")
+    btn:SetHighlightTexture(highlight)
+    WireCloseButton(btn, frame)
+    btn:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetText("Close", 1, 0.82, 0)
+            GameTooltip:AddLine("Works in combat.", 0.85, 0.85, 0.85, true)
+            GameTooltip:Show()
+        end
+    end)
+    btn:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    frame.XiusCoreClose = btn
+end
+
+function Lib:UnlockModule(id)
+    if FramesInCombat() then
+        return
+    end
+    local spec = self.modules[id]
+    if spec then
+        self:ApplyModuleFrames(spec, true)
+    end
+end
+
 local function SayFrames(unlocked)
     local frame = DEFAULT_CHAT_FRAME
     if not (frame and frame.AddMessage) then
         return
     end
     if unlocked then
-        frame:AddMessage("|cffFFD100Xius Core:|r All Xius frames unlocked for moving.")
+        frame:AddMessage("|cffFFD100[Xius Core]|r All Xius frames unlocked for moving.")
     else
-        frame:AddMessage("|cffFFD100Xius Core:|r All Xius frames locked.")
+        frame:AddMessage("|cffFFD100[Xius Core]|r All Xius frames locked.")
     end
 end
 
-function Lib:RegisterMover(key, frame, label, onUnlockChanged)
+function Lib:RegisterMover(key, frame, label, onUnlockChanged, onReset, onSave)
     if XiusUI and XiusUI.RegisterMover then
-        return XiusUI:RegisterMover(key, frame, label, onUnlockChanged)
+        return XiusUI:RegisterMover(key, frame, label, onUnlockChanged, onReset, onSave)
     end
 end
 
@@ -1039,9 +1272,9 @@ local function WidgetAPI(parent)
     end
 
     local function TextWidth(row, controlWidth)
-        local host = row:GetWidth()
+        local host = Lib:SafeNum(row:GetWidth())
         if not host or host < 120 then
-            host = parent:GetWidth()
+            host = Lib:SafeNum(parent:GetWidth())
         end
         if not host or host < 120 then
             host = 520
@@ -1058,14 +1291,14 @@ local function WidgetAPI(parent)
             return 0
         end
         local text = fontString.GetText and fontString:GetText() or ""
-        if not text or text == "" then
+        if (issecretvalue and issecretvalue(text)) or type(text) ~= "string" or text == "" then
             return 0
         end
-        local height = fontString:GetStringHeight() or 0
+        local height = Lib:SafeNum(fontString:GetStringHeight(), 0)
         if height > 1 then
             return height
         end
-        local width = fontString:GetWidth()
+        local width = Lib:SafeNum(fontString:GetWidth())
         if not width or width < 8 then
             width = 200
         end
@@ -1133,20 +1366,22 @@ local function WidgetAPI(parent)
         row.isSection = true
         local raw = string.upper(text or "")
         row.rawSectionText = raw
-        local fs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        local fs = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         fs:SetPoint("TOPLEFT", row, "TOPLEFT", 16, -gap)
         fs:SetText(raw)
         local font, _, flags = fs:GetFont()
         if font then
-            fs:SetFont(font, 11, flags or "")
+            fs:SetFont(font, 12, flags or "")
         end
-        fs:SetTextColor(0.95, 0.78, 0.28)
+        fs:SetTextColor(1.0, 0.82, 0.0)
+        if fs.SetShadowColor then pcall(fs.SetShadowColor, fs, 0, 0, 0, 1) end
+        if fs.SetShadowOffset then pcall(fs.SetShadowOffset, fs, 1, -1) end
         row.sectionFS = fs
         local line = row:CreateTexture(nil, "ARTWORK")
         line:SetHeight(1)
         line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 16, 2)
         line:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -16, 2)
-        Paint(line, 0.40, 0.32, 0.14, 0.55)
+        Paint(line, 0.72, 0.58, 0.22, 0.65)
         self.currentSectionRow = row
         return Track(row, gap + 24, text)
     end
@@ -1181,7 +1416,7 @@ local function WidgetAPI(parent)
         local rowHeight = StyleCaption(row, label, tip, 24)
         RowDivider(row)
         local box
-        local templates = { "SettingsCheckboxTemplate", "UICheckButtonTemplate" }
+        local templates = { "UICheckButtonTemplate", "SettingsCheckboxTemplate" }
         for i = 1, #templates do
             local created
             local ok = pcall(function()
@@ -1224,6 +1459,7 @@ local function WidgetAPI(parent)
         RowDivider(row)
         local button = CreateFrame("Button", nil, row, BackdropTemplateMixin and "BackdropTemplate" or nil)
         AnchorRight(button, row, 220, 24)
+        Lib:GuardBackdrop(button)
         if not Lib:ApplyDarkBackdrop(button, false) then
             local bg = button:CreateTexture(nil, "BACKGROUND")
             bg:SetAllPoints()
@@ -1239,10 +1475,14 @@ local function WidgetAPI(parent)
         if font then
             caption:SetFont(font, 12, flags or "")
         end
-        local chevron = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        chevron:SetPoint("RIGHT", button, "RIGHT", -8, 0)
-        chevron:SetText("v")
-        chevron:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+        local chevron = button:CreateTexture(nil, "ARTWORK")
+        chevron:SetSize(18, 18)
+        chevron:SetPoint("RIGHT", button, "RIGHT", -3, 0)
+        chevron:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
+        local chevronHl = button:CreateTexture(nil, "HIGHLIGHT")
+        chevronHl:SetAllPoints(chevron)
+        chevronHl:SetTexture("Interface\\Buttons\\UI-Common-MouseHilight")
+        chevronHl:SetBlendMode("ADD")
         local function Caption(value)
             for i = 1, #(items or {}) do
                 if items[i].value == value then
@@ -1269,9 +1509,11 @@ local function WidgetAPI(parent)
             local menu = Lib.menuPool
             if not menu then
                 menu = CreateFrame("Frame", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+                menu:SetSize(220, 32)
                 menu:SetFrameStrata("TOOLTIP")
                 menu:SetToplevel(true)
                 menu:SetClampedToScreen(true)
+                Lib:GuardBackdrop(menu)
                 Lib:ApplyDarkBackdrop(menu, false)
                 menu:EnableMouseWheel(true)
                 menu:SetScript("OnMouseWheel", function()
@@ -1472,11 +1714,32 @@ local function WidgetAPI(parent)
             end
         end
         if not slider then
-            slider = CreateFrame("Slider", nil, row)
-            slider:SetOrientation("HORIZONTAL")
+            local okOpt = pcall(function()
+                slider = CreateFrame("Slider", nil, row, "OptionsSliderTemplate")
+            end)
+            if not okOpt or not slider then
+                slider = CreateFrame("Slider", nil, row, BackdropTemplateMixin and "BackdropTemplate" or nil)
+                slider:SetOrientation("HORIZONTAL")
+                slider:SetSize(120, 17)
+                Lib:GuardBackdrop(slider)
+                if Lib:HasReadableSize(slider) and slider.SetBackdrop then
+                    slider:SetBackdrop({
+                        bgFile = "Interface\\Buttons\\UI-SliderBar-Background",
+                        edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
+                        tile = true,
+                        tileSize = 8,
+                        edgeSize = 8,
+                        insets = { left = 3, right = 3, top = 6, bottom = 6 },
+                    })
+                end
+                slider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+            end
+            slider:ClearAllPoints()
             slider:SetPoint("RIGHT", readout, "LEFT", -28, 0)
-            slider:SetSize(120, 16)
-            slider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+            slider:SetSize(120, 17)
+            if slider.Low then slider.Low:Hide() end
+            if slider.High then slider.High:Hide() end
+            if slider.Text then slider.Text:Hide() end
             local back = CreateFrame("Button", nil, row)
             back:SetSize(16, 16)
             back:SetPoint("RIGHT", slider, "LEFT", -4, 0)
@@ -1488,13 +1751,17 @@ local function WidgetAPI(parent)
             forward:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up")
             forward:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Down")
             back:SetScript("OnClick", function()
-                slider:SetValue(Snap((slider:GetValue() or minimum) - stride, stride, minimum, maximum))
+                local cur = slider:GetValue()
+                if (issecretvalue and issecretvalue(cur)) or type(cur) ~= "number" then cur = minimum end
+                slider:SetValue(Snap(cur - stride, stride, minimum, maximum))
                 if (Lib.query or "") ~= "" and row.subTab then
                     Lib:ActivateSearchResultRow(row)
                 end
             end)
             forward:SetScript("OnClick", function()
-                slider:SetValue(Snap((slider:GetValue() or minimum) + stride, stride, minimum, maximum))
+                local cur = slider:GetValue()
+                if (issecretvalue and issecretvalue(cur)) or type(cur) ~= "number" then cur = minimum end
+                slider:SetValue(Snap(cur + stride, stride, minimum, maximum))
                 if (Lib.query or "") ~= "" and row.subTab then
                     Lib:ActivateSearchResultRow(row)
                 end
@@ -1585,7 +1852,7 @@ local function WidgetAPI(parent)
         button:SetPoint("RIGHT", row, "RIGHT", -24, 0)
         button:SetText(label or "")
         if button.GetTextWidth then
-            local textW = button:GetTextWidth() or 0
+            local textW = Lib:SafeNum(button:GetTextWidth(), 0) or 0
             local minW = label == "Prune / Reset Character Gold Data" and 245 or 180
             button:SetWidth(math.max(minW, math.ceil(textW + 28)))
         end
@@ -1699,7 +1966,7 @@ local function WidgetAPI(parent)
         if rowAlign == "CENTER" then
             local total = 0
             for i = 1, #built do
-                total = total + built[i]:GetWidth()
+                total = total + (Lib:SafeNum(built[i]:GetWidth(), 0) or 0)
             end
             if #built > 1 then
                 total = total + ((#built - 1) * gap)
@@ -1820,8 +2087,9 @@ local function WidgetAPI(parent)
         RowDivider(row)
         local swatch = CreateFrame("Button", nil, row, BackdropTemplateMixin and "BackdropTemplate" or nil)
         AnchorRight(swatch, row, 22, 22)
+        Lib:GuardBackdrop(swatch)
         local swatchBg
-        if swatch.SetBackdrop then
+        if Lib:HasReadableSize(swatch) and swatch.SetBackdrop then
             swatch:SetBackdrop({
                 bgFile = "Interface\\Buttons\\WHITE8X8",
                 edgeFile = "Interface\\Buttons\\WHITE8X8",
@@ -1834,7 +2102,7 @@ local function WidgetAPI(parent)
             swatchBg:SetAllPoints()
         end
         local function PaintSwatch(r, g, b)
-            if swatch.SetBackdropColor then
+            if not swatchBg and swatch.SetBackdropColor then
                 swatch:SetBackdropColor(r, g, b, 1)
             elseif swatchBg then
                 Paint(swatchBg, r, g, b, 1)
@@ -1950,7 +2218,7 @@ function Lib:ActivateSearchResultRow(row, focusBox)
     self:UpdateSubTabs(spec, true)
     self:ApplySearch()
     if self.scroll and row:IsShown() and row.placedY then
-        local scrollH = self.scroll:GetHeight() or 400
+        local scrollH = Lib:SafeNum(self.scroll:GetHeight(), 400) or 400
         local targetScroll = max(0, abs(row.placedY) - floor(scrollH * 0.25))
         self.scroll:SetVerticalScroll(targetScroll)
     end
@@ -1970,8 +2238,239 @@ local wipe = wipe or function(target)
     end
 end
 
+-- Global search aliases & static keywords for custom non-widget pages (Usage, Profiles, About)
+Lib.SEARCH_KEYWORDS = {
+    General = "general minimap reset window account gold mover grid snap alignment",
+    Profiles = "profiles global per-character switch active profile",
+    About = "about author version twitch github xius core",
+    Usage = "addon usage performance memory kb kb/s delta cpu ms collect garbage gc sort diagnostic profiler",
+    SpellUpgrade = "spell upgrade spell ranks downrank action bar rank",
+    ItsDead = "its dead it's dead lethal dot finisher execute nameplate",
+    XPRep = "xp rep experience rested reputation tracker",
+    QoL = "quality of life qol loot vendor repair pvp afk quest chat summon",
+    Maps = "maps world map flight map dungeon raid boss loot routes gathering waypoint",
+    Threat = "threat meter aggro tank warning",
+    Marks = "marks bar raid target world marker",
+    Graphics = "max graphics view distance lighting preset fps",
+    GearSet = "gear set equipment trinket queue flyout",
+    KillStreak = "kill streak banner sound pvp",
+    LayerSwap = "layer swap host phase cluster",
+    Debug = "debug lua error taint bug",
+    Tooltip = "tooltip guild rank color",
+}
+
+function Lib:EnsurePageBuilt(pageId)
+    if not pageId or pageId == "Usage" or pageId == "Profiles" or pageId == "About" then
+        return nil
+    end
+    if not self.child then
+        return nil
+    end
+    self.pageCache = self.pageCache or {}
+    if self.pageCache[pageId] then
+        return self.pageCache[pageId]
+    end
+    if not self:IsModuleActive(pageId) then
+        return nil
+    end
+    local spec = self.modules and self.modules[pageId]
+    if not spec or spec.noCache then
+        return nil
+    end
+    if type(spec.subTabs) == "table" and #spec.subTabs > 0 then
+        NormalizeSubTabs(spec)
+    end
+    local hasSubTabs = type(spec.subTabs) == "table" and #spec.subTabs > 0
+    if not (hasSubTabs or type(spec.buildContent) == "function") then
+        return nil
+    end
+    local prevBuilding = self._building
+    local prevSubTab = spec.activeSubTab
+    self._building = true
+    local host = CreateFrame("Frame", nil, self.child)
+    host:SetPoint("TOPLEFT", self.child, "TOPLEFT", 0, 0)
+    host:SetPoint("TOPRIGHT", self.child, "TOPRIGHT", 0, 0)
+    host:SetHeight(400)
+    host:Hide()
+    local api = WidgetAPI(host)
+    local entry = self:CatalogEntry(pageId)
+    api.pageTitle = (spec.menuTitle or spec.title) or (entry and (entry.menuTitle or entry.title)) or pageId
+    if hasSubTabs then
+        local list = spec.subTabs
+        for i = 1, #list do
+            local tab = list[i]
+            local tabTitle = tab.text or tab.label or tab.id
+            spec.activeSubTab = tab.id
+            api:BeginSubTabPass(tab.id, tabTitle)
+            local startRow = #api.rows + 1
+            local builder = tab.build or tab.buildContent or spec.buildContent
+            if type(builder) == "function" then
+                pcall(builder, host, api, spec, tab.id)
+            end
+            for r = startRow, #api.rows do
+                local row = api.rows[r]
+                if row and not row.subTab then
+                    row.subTab = tab.id
+                    row.subTabTitle = tabTitle
+                    if not row.isSection and tabTitle and tabTitle ~= "" then
+                        local existingSearch = row.searchText or ""
+                        local lowerTitle = lower(tabTitle)
+                        if not find(existingSearch, lowerTitle, 1, true) then
+                            row.searchText = existingSearch ~= "" and (existingSearch .. " " .. lowerTitle) or lowerTitle
+                        end
+                    end
+                end
+            end
+            if api.explicitSubTabs then
+                break
+            end
+        end
+        spec.activeSubTab = prevSubTab or list[1].id
+    else
+        pcall(spec.buildContent, host, api, spec)
+        if #api.discoveredSubTabs > 0 and (not spec.subTabs or #spec.subTabs == 0) then
+            spec.subTabs = api.discoveredSubTabs
+            NormalizeSubTabs(spec)
+        end
+    end
+    host.rows = api.rows
+    self.pageCache[pageId] = host
+    self._building = prevBuilding
+    return host
+end
+
+function Lib:CountPageMatches(pageId, query)
+    if not query or query == "" then
+        return 0, false
+    end
+    local entry = self:CatalogEntry(pageId)
+    local spec = self.modules and self.modules[pageId]
+    local meta = lower(concat({
+        pageId or "",
+        (spec and (spec.menuTitle or spec.title)) or "",
+        (entry and (entry.menuTitle or entry.title)) or "",
+        (entry and entry.description) or "",
+        (self.SEARCH_KEYWORDS and self.SEARCH_KEYWORDS[pageId]) or "",
+    }, " "))
+    local titleMatch = find(meta, query, 1, true) ~= nil
+    local rowHits = 0
+    local host = (self.pageCache and self.pageCache[pageId]) or self:EnsurePageBuilt(pageId)
+    local rows = host and host.rows
+    if rows then
+        for i = 1, #rows do
+            local row = rows[i]
+            if row and not row.isSection and not row.isSubTabHeader then
+                local hay = row.searchText or ""
+                if hay ~= "" and find(hay, query, 1, true) then
+                    rowHits = rowHits + 1
+                end
+            end
+        end
+    end
+    return rowHits, titleMatch
+end
+
+function Lib:FilterSidebar(query)
+    local groups = self.sideGroups
+    local content = self.navChild or self.sideContent
+    if not groups or not content then
+        return nil
+    end
+    self.searchHits = self.searchHits or {}
+    wipe(self.searchHits)
+    local firstActiveMatch, firstAnyMatch
+    local y = 0
+    local shownGroups = 0
+    for g = 1, #groups do
+        local grp = groups[g]
+        local items = grp.items or {}
+        local matchedItems = 0
+        for i = 1, #items do
+            local tab = items[i]
+            local id = tab.itemId
+            if query == "" then
+                tab._searchMatch = false
+                tab._searchCount = 0
+                matchedItems = matchedItems + 1
+            else
+                local rowHits, titleMatch = self:CountPageMatches(id, query)
+                local hit = (rowHits > 0) or titleMatch
+                tab._searchMatch = hit
+                tab._searchCount = rowHits
+                if hit then
+                    self.searchHits[id] = rowHits > 0 and rowHits or true
+                    matchedItems = matchedItems + 1
+                    if not firstAnyMatch then
+                        firstAnyMatch = id
+                    end
+                    if not firstActiveMatch and self:IsModuleActive(id) then
+                        firstActiveMatch = id
+                    end
+                end
+            end
+        end
+        if matchedItems > 0 then
+            shownGroups = shownGroups + 1
+            if shownGroups > 1 then
+                y = y - 16
+            end
+            if grp.head then
+                grp.head:ClearAllPoints()
+                grp.head:SetPoint("TOPLEFT", content, "TOPLEFT", 14, y)
+                grp.head:Show()
+            end
+            y = y - 16
+            for i = 1, #items do
+                local tab = items[i]
+                if query == "" or tab._searchMatch then
+                    tab:ClearAllPoints()
+                    tab:SetPoint("TOPLEFT", content, "TOPLEFT", 26, y)
+                    tab:SetPoint("TOPRIGHT", content, "TOPRIGHT", -6, y)
+                    if tab.label then
+                        local base = tab.baseLabel or tab.itemId or ""
+                        if query ~= "" and (tab._searchCount or 0) > 0 then
+                            tab.label:SetText(format("%s |cffFFD100(%d)|r", base, tab._searchCount))
+                        else
+                            tab.label:SetText(base)
+                        end
+                    end
+                    tab:Show()
+                    y = y - 22
+                else
+                    tab:Hide()
+                end
+            end
+        else
+            if grp.head then
+                grp.head:Hide()
+            end
+            for i = 1, #items do
+                items[i]:Hide()
+            end
+        end
+    end
+    local listHeight = max(1, 12 - y)
+    content:SetHeight(listHeight)
+    self:UpdateSidebar()
+    self:SyncSidebar()
+    return firstActiveMatch or firstAnyMatch
+end
+
 function Lib:ApplySearch()
     local query = Trim(lower(self.query or ""))
+    local firstSidebarMatch
+    if not self._building and self.sideGroups then
+        firstSidebarMatch = self:FilterSidebar(query)
+        if query ~= "" and not self._autoSwitchingSearch and firstSidebarMatch then
+            local curHit = self.searchHits and self.searchHits[self.page]
+            if not curHit and firstSidebarMatch ~= self.page then
+                self._autoSwitchingSearch = true
+                self:ShowPage(firstSidebarMatch)
+                self._autoSwitchingSearch = false
+                return
+            end
+        end
+    end
     local rows = self.rows
     local parent = self.activeHost or self.child
     if not rows or not parent then
@@ -1985,6 +2484,7 @@ function Lib:ApplySearch()
     wipe(matchedSection)
     wipe(matchedSubTab)
     wipe(matchedSubTabNoSection)
+    local anyRowMatch = false
     if query ~= "" then
         for i = 1, #rows do
             local row = rows[i]
@@ -1992,6 +2492,7 @@ function Lib:ApplySearch()
                 local hay = row.searchText or ""
                 if hay ~= "" and find(hay, query, 1, true) then
                     matchedRow[row] = true
+                    anyRowMatch = true
                     if row.subTab then
                         matchedSubTab[row.subTab] = true
                     end
@@ -2004,6 +2505,10 @@ function Lib:ApplySearch()
             end
         end
     end
+
+    -- If the user searched the category name itself (e.g. "Maps" or "Threat") with zero row hits,
+    -- keep the category's normal rows visible instead of blanking the panel.
+    local showFullCategory = (query ~= "" and not anyRowMatch and self.searchHits and self.searchHits[self.page] ~= nil)
 
     if self.subTabButtons then
         for i = 1, #self.subTabButtons do
@@ -2020,7 +2525,7 @@ function Lib:ApplySearch()
     if parent.subTabFrames then
         for tabId, container in pairs(parent.subTabFrames) do
             if container and container.SetShown then
-                if query == "" then
+                if query == "" or showFullCategory then
                     container:SetShown(tabId == activeSubTab)
                 else
                     container:SetShown(matchedSubTab[tabId] and true or false)
@@ -2030,10 +2535,12 @@ function Lib:ApplySearch()
     end
 
     local y = 0
+    local firstMatchY
     for i = 1, #rows do
         local row = rows[i]
         local show = false
-        if query == "" then
+        local isHit = matchedRow[row] and true or false
+        if query == "" or showFullCategory then
             if not row.isSubTabHeader then
                 show = (not activeSubTab) or (not row.subTab) or (row.subTab == activeSubTab)
             end
@@ -2056,9 +2563,39 @@ function Lib:ApplySearch()
                     end
                 end
             else
-                show = matchedRow[row] and true or false
+                show = isHit
             end
         end
+
+        -- Highlight matching option labels in gold (#FFD100) with a subtle gold left bar
+        if row.caption and row.caption.SetTextColor then
+            if query ~= "" and isHit then
+                row.caption:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+            else
+                row.caption:SetTextColor(0.92, 0.92, 0.94)
+            end
+        end
+        if not row.isSection and not row.isSubTabHeader then
+            if query ~= "" and isHit then
+                if not row.searchAccent then
+                    local bar = row:CreateTexture(nil, "ARTWORK")
+                    bar:SetWidth(2)
+                    bar:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -4)
+                    bar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 4)
+                    if bar.SetColorTexture then
+                        bar:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.95)
+                    else
+                        bar:SetTexture("Interface\\Buttons\\WHITE8X8")
+                        bar:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 0.95)
+                    end
+                    row.searchAccent = bar
+                end
+                row.searchAccent:Show()
+            elseif row.searchAccent then
+                row.searchAccent:Hide()
+            end
+        end
+
         if show then
             local rowParent = (row.GetParent and row:GetParent()) or parent
             row:Show()
@@ -2069,6 +2606,9 @@ function Lib:ApplySearch()
                 row:Reflow()
             end
             row.placedY = y
+            if query ~= "" and isHit and not firstMatchY then
+                firstMatchY = y
+            end
             y = y - (row.rowHeight or 32)
         else
             row.placedY = nil
@@ -2079,6 +2619,9 @@ function Lib:ApplySearch()
     parent:SetHeight(height)
     if self.child and self.child ~= parent then
         self.child:SetHeight(height)
+    end
+    if self.scroll and self.scroll.SetVerticalScroll and query ~= "" and firstMatchY then
+        self.scroll:SetVerticalScroll(max(0, abs(firstMatchY) - 16))
     end
 end
 
@@ -2094,10 +2637,12 @@ end
 
 function Lib:BuildMissingCard(parent, entry)
     local card = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    card:SetSize(560, 300)
     card:SetPoint("TOPLEFT", parent, "TOPLEFT", 8, -8)
     card:SetPoint("RIGHT", parent, "RIGHT", -8, 0)
     card:SetHeight(300)
-    if card.SetBackdrop then
+    self:GuardBackdrop(card)
+    if self:HasReadableSize(card) and card.SetBackdrop then
         card:SetBackdrop({
             bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
             edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
@@ -2219,16 +2764,153 @@ function Lib:BuildMissingCard(parent, entry)
     parent:SetHeight(360)
 end
 
+-- Built-in Addon Performance & Memory Diagnostics fallback (live KB, KB/s delta, CPU ms, Collect Garbage, Sort by Memory/Name)
+function Lib:BuildUsageDiagnostics(host)
+    local st = { sortKey = "memory", prevKB = {}, rows = {}, pool = {} }
+    local bar = CreateFrame("Frame", nil, host)
+    bar:SetPoint("TOPLEFT", host, "TOPLEFT", 12, -4)
+    bar:SetPoint("TOPRIGHT", host, "TOPRIGHT", -12, -4)
+    bar:SetHeight(52)
+
+    local summary = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    summary:SetPoint("TOPLEFT", bar, "TOPLEFT", 2, -2)
+    summary:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -2, -2)
+    summary:SetJustifyH("LEFT")
+    summary:SetWordWrap(false)
+
+    local sortBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+    sortBtn:SetSize(108, 22)
+    sortBtn:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, -24)
+    sortBtn:SetText("Sort: Memory")
+
+    local gcBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+    gcBtn:SetSize(116, 22)
+    gcBtn:SetPoint("LEFT", sortBtn, "RIGHT", 8, 0)
+    gcBtn:SetText("Collect Garbage")
+
+    local listBox = CreateFrame("Frame", nil, host, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    listBox:SetSize(560, 340)
+    listBox:SetPoint("TOPLEFT", host, "TOPLEFT", 12, -62)
+    listBox:SetPoint("TOPRIGHT", host, "TOPRIGHT", -12, -62)
+    listBox:SetHeight(340)
+    self:GuardBackdrop(listBox)
+    self:ApplyDarkBackdrop(listBox, true)
+
+    local function fmtKB(kb)
+        if kb >= 1000 then
+            return format("%.0f KB", kb)
+        end
+        return format("%.1f KB", kb)
+    end
+
+    local function Refresh()
+        if not host:IsVisible() then return end
+        if UpdateAddOnMemoryUsage then pcall(UpdateAddOnMemoryUsage) end
+        local scriptOn = C_CVar and C_CVar.GetCVar and (select(2, pcall(C_CVar.GetCVar, "scriptProfile")) == "1")
+        if scriptOn and UpdateAddOnCPUUsage then pcall(UpdateAddOnCPUUsage) end
+        local now = GetTime and GetTime() or 0
+        local dt = (st.prevT and now > st.prevT) and (now - st.prevT) or nil
+        st.prevT = now
+        local list = st.rows
+        local count, totalKB, xiusKB = 0, 0, 0
+        local n = (C_AddOns and C_AddOns.GetNumAddOns and C_AddOns.GetNumAddOns()) or 0
+        for i = 1, n do
+            local okL, loaded = pcall(C_AddOns.IsAddOnLoaded, i)
+            if okL and loaded then
+                local name = C_AddOns.GetAddOnInfo(i)
+                if type(name) == "string" and sub(lower(name), 1, 4) == "xius" then
+                    local kb = self:SafeNum(GetAddOnMemoryUsage and GetAddOnMemoryUsage(i), 0) or 0
+                    local last = st.prevKB[name]
+                    local delta = (dt and last ~= nil) and ((kb - last) / dt) or 0
+                    st.prevKB[name] = kb
+                    local cpu = (scriptOn and GetAddOnCPUUsage) and (self:SafeNum(GetAddOnCPUUsage(i), 0) or 0) or nil
+                    count = count + 1
+                    local rec = list[count]
+                    if not rec then rec = {} list[count] = rec end
+                    rec.name, rec.sortName, rec.kb, rec.delta, rec.cpu = name, lower(name), kb, delta, cpu
+                    xiusKB = xiusKB + kb
+                end
+            end
+        end
+        for i = count + 1, #list do list[i] = nil end
+        table.sort(list, function(a, b)
+            if st.sortKey == "name" then
+                return a.sortName < b.sortName
+            end
+            if a.kb == b.kb then return a.sortName < b.sortName end
+            return a.kb > b.kb
+        end)
+        summary:SetText(format("|cffFFD100Xius Suite|r  %s across %d modules  %s", fmtKB(xiusKB), count, scriptOn and "(CPU: scriptProfile)" or "(CPU: Off)"))
+        for i = 1, count do
+            local r = st.pool[i]
+            if not r then
+                r = CreateFrame("Frame", nil, listBox)
+                r:SetHeight(20)
+                r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                r.name:SetPoint("LEFT", r, "LEFT", 8, 0)
+                r.name:SetWidth(180)
+                r.name:SetJustifyH("LEFT")
+                r.mem = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                r.mem:SetPoint("LEFT", r.name, "RIGHT", 8, 0)
+                r.mem:SetWidth(90)
+                r.mem:SetJustifyH("RIGHT")
+                r.delta = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                r.delta:SetPoint("LEFT", r.mem, "RIGHT", 8, 0)
+                r.delta:SetWidth(90)
+                r.delta:SetJustifyH("RIGHT")
+                r.cpu = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                r.cpu:SetPoint("LEFT", r.delta, "RIGHT", 8, 0)
+                r.cpu:SetWidth(80)
+                r.cpu:SetJustifyH("RIGHT")
+                st.pool[i] = r
+            end
+            local d = list[i]
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", listBox, "TOPLEFT", 6, -8 - (i - 1) * 20)
+            r:SetPoint("TOPRIGHT", listBox, "TOPRIGHT", -6, -8 - (i - 1) * 20)
+            r.name:SetText(d.name)
+            r.name:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+            r.mem:SetText(fmtKB(d.kb))
+            r.delta:SetText(format("%+.1f KB/s", d.delta))
+            r.cpu:SetText(d.cpu and format("%.1f ms", d.cpu) or "Off")
+            r:Show()
+        end
+        for i = count + 1, #st.pool do st.pool[i]:Hide() end
+        listBox:SetHeight(max(120, count * 20 + 20))
+        host:SetHeight(max(400, count * 20 + 96))
+    end
+
+    sortBtn:SetScript("OnClick", function()
+        st.sortKey = (st.sortKey == "name") and "memory" or "name"
+        sortBtn:SetText(st.sortKey == "name" and "Sort: Name" or "Sort: Memory")
+        Refresh()
+    end)
+    gcBtn:SetScript("OnClick", function()
+        if collectgarbage then pcall(collectgarbage, "collect") end
+        st.prevT = nil
+        Refresh()
+    end)
+    local function Schedule()
+        if not host:IsVisible() or not (C_Timer and C_Timer.After) then return end
+        C_Timer.After(1.5, function()
+            if host:IsVisible() then
+                Refresh()
+                Schedule()
+            end
+        end)
+    end
+    host:SetScript("OnShow", function()
+        Refresh()
+        Schedule()
+    end)
+    Refresh()
+    Schedule()
+end
+
 local function AddonVersion(name)
     local text
     if C_AddOns and C_AddOns.GetAddOnMetadata then
         local ok, value = pcall(C_AddOns.GetAddOnMetadata, name, "Version")
-        if ok then
-            text = value
-        end
-    end
-    if (type(text) ~= "string" or text == "") and GetAddOnMetadata then
-        local ok, value = pcall(GetAddOnMetadata, name, "Version")
         if ok then
             text = value
         end
@@ -2255,10 +2937,12 @@ end
 
 local function MakeCard(parent, height)
     local card = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    card:SetSize(560, height)
     card:SetPoint("TOPLEFT", parent, "TOPLEFT", 8, -4)
     card:SetPoint("RIGHT", parent, "RIGHT", -8, 0)
     card:SetHeight(height)
-    if card.SetBackdrop then
+    Lib:GuardBackdrop(card)
+    if Lib:HasReadableSize(card) and card.SetBackdrop then
         card:SetBackdrop({
             bgFile = "Interface\\Buttons\\WHITE8X8",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -2389,7 +3073,7 @@ function Lib:BuildAboutCard(parent)
     local version = AddonVersion("XiusCore")
     local byline = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     byline:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -8)
-    byline:SetText("Created by Xius")
+    byline:SetText("Author: Xius")
     byline:SetTextColor(0.92, 0.92, 0.94)
     local byFont, _, byFlags = byline:GetFont()
     if byFont then
@@ -2406,10 +3090,12 @@ function Lib:BuildAboutCard(parent)
     end
 
     local stream = CreateFrame("Frame", nil, card, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    stream:SetSize(520, 216)
     stream:SetPoint("TOPLEFT", byline, "BOTTOMLEFT", 0, -16)
     stream:SetPoint("RIGHT", card, "RIGHT", -16, 0)
-    stream:SetHeight(168)
-    if stream.SetBackdrop then
+    stream:SetHeight(216)
+    Lib:GuardBackdrop(stream)
+    if Lib:HasReadableSize(stream) and stream.SetBackdrop then
         stream:SetBackdrop({
             bgFile = "Interface\\Buttons\\WHITE8X8",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -2422,7 +3108,7 @@ function Lib:BuildAboutCard(parent)
 
     local streamTitle = stream:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     streamTitle:SetPoint("TOPLEFT", stream, "TOPLEFT", 14, -12)
-    streamTitle:SetText("Watch Live & Support the Project")
+    streamTitle:SetText("Watch Live & Follow Development")
     streamTitle:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
 
     local streamNote = stream:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -2430,60 +3116,66 @@ function Lib:BuildAboutCard(parent)
     streamNote:SetPoint("RIGHT", stream, "RIGHT", -14, 0)
     streamNote:SetJustifyH("LEFT")
     streamNote:SetWordWrap(true)
-    streamNote:SetText("Catch live WoW raids, addon development, and UI testing on Twitch:")
+    streamNote:SetText("Catch live WoW raids, addon development, and source releases:")
     streamNote:SetTextColor(0.62, 0.64, 0.68)
 
-    local url = "https://www.twitch.tv/xiustv"
-    local box
-    local boxOk = pcall(function()
-        box = CreateFrame("EditBox", nil, stream, "InputBoxTemplate")
-    end)
-    if not boxOk or not box then
-        box = CreateFrame("EditBox", nil, stream)
-    end
-    box:SetHeight(24)
-    box:SetAutoFocus(false)
-    box:SetPoint("TOPLEFT", streamNote, "BOTTOMLEFT", 6, -12)
-    box:SetPoint("RIGHT", stream, "RIGHT", -150, 0)
-    if GameFontHighlightSmall then
-        box:SetFontObject(GameFontHighlightSmall)
-    end
-    box:SetJustifyH("LEFT")
-    pcall(box.SetTextInsets, box, 4, 4, 0, 0)
-    box:SetText(url)
-    box:SetScript("OnEditFocusGained", SelectAllLater)
-    box:SetScript("OnTextChanged", function(self)
-        if self._lock then
-            return
+    local function MakeUrlRow(anchor, offsetY, url, btnText)
+        local box
+        local boxOk = pcall(function()
+            box = CreateFrame("EditBox", nil, stream, "InputBoxTemplate")
+        end)
+        if not boxOk or not box then
+            box = CreateFrame("EditBox", nil, stream)
         end
-        if self:GetText() ~= url then
-            self._lock = true
-            self:SetText(url)
-            self._lock = false
+        box:SetHeight(24)
+        box:SetAutoFocus(false)
+        box:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", anchor == streamNote and 6 or 0, offsetY)
+        box:SetPoint("RIGHT", stream, "RIGHT", -150, 0)
+        if GameFontHighlightSmall then
+            box:SetFontObject(GameFontHighlightSmall)
         end
-    end)
-    box:SetScript("OnMouseUp", SelectAllLater)
-    box:SetScript("OnEscapePressed", function(self)
-        self:ClearFocus()
-    end)
+        box:SetJustifyH("LEFT")
+        pcall(box.SetTextInsets, box, 4, 4, 0, 0)
+        box:SetText(url)
+        box:SetScript("OnEditFocusGained", SelectAllLater)
+        box:SetScript("OnTextChanged", function(self)
+            if self._lock then
+                return
+            end
+            if self:GetText() ~= url then
+                self._lock = true
+                self:SetText(url)
+                self._lock = false
+            end
+        end)
+        box:SetScript("OnMouseUp", SelectAllLater)
+        box:SetScript("OnEscapePressed", function(self)
+            self:ClearFocus()
+        end)
 
-    local button = CreateFrame("Button", nil, stream, "UIPanelButtonTemplate")
-    button:SetSize(120, 22)
-    button:SetPoint("LEFT", box, "RIGHT", 10, 0)
-    button:SetText("Select URL")
-    PaintCrimson(button)
-    button:SetScript("OnClick", function()
-        box:SetFocus()
-        SelectAllLater(box)
+        local button = CreateFrame("Button", nil, stream, "UIPanelButtonTemplate")
+        button:SetSize(120, 22)
+        button:SetPoint("LEFT", box, "RIGHT", 10, 0)
+        button:SetText(btnText)
         PaintCrimson(button)
-    end)
+        button:SetScript("OnClick", function()
+            box:SetFocus()
+            SelectAllLater(box)
+            PaintCrimson(button)
+        end)
+        return box
+    end
+
+    local twitchBox = MakeUrlRow(streamNote, -12, "https://www.twitch.tv/xiustv", "Select Twitch")
+    local githubBox = MakeUrlRow(twitchBox, -10, "https://github.com/XiusTV", "Select GitHub")
 
     local help = stream:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    help:SetPoint("TOPLEFT", box, "BOTTOMLEFT", -6, -8)
+    help:SetPoint("TOPLEFT", githubBox, "BOTTOMLEFT", -6, -10)
     help:SetPoint("RIGHT", stream, "RIGHT", -14, 0)
     help:SetJustifyH("LEFT")
     help:SetText("Press Ctrl+C to copy and paste into your browser")
-    parent:SetHeight(340)
+    card:SetHeight(332)
+    parent:SetHeight(380)
 end
 
 function Lib:CloseDropdownMenu()
@@ -2580,7 +3272,7 @@ local function CreateSubTabButton(bar)
 
     function btn:GetTabTextWidth(text)
         local label = (self.GetFontString and self:GetFontString()) or self.Text or self.label
-        local measured = (label and label.GetStringWidth and label:GetStringWidth()) or 0
+        local measured = (label and label.GetStringWidth and Lib:SafeNum(label:GetStringWidth(), 0)) or 0
         local estimated = string.len(text or "") * 6.8
         return math.max(measured, estimated)
     end
@@ -2673,22 +3365,14 @@ function Lib:UpdateSubTabs(spec, active)
     end
     if not active or not spec or type(spec.subTabs) ~= "table" or #spec.subTabs == 0 then
         bar:Hide()
-        if self.scroll and self.inset then
-            self.scroll:ClearAllPoints()
-            self.scroll:SetPoint("TOPLEFT", self.inset, "TOPLEFT", 0, -46)
-            self.scroll:SetPoint("BOTTOMRIGHT", self.inset, "BOTTOMRIGHT", -22, 8)
-        end
+        self:PlaceScroll(46)
         return false
     end
     NormalizeSubTabs(spec)
     local list = spec.subTabs
     if not list or #list == 0 then
         bar:Hide()
-        if self.scroll and self.inset then
-            self.scroll:ClearAllPoints()
-            self.scroll:SetPoint("TOPLEFT", self.inset, "TOPLEFT", 0, -46)
-            self.scroll:SetPoint("BOTTOMRIGHT", self.inset, "BOTTOMRIGHT", -22, 8)
-        end
+        self:PlaceScroll(46)
         return false
     end
     local current = spec.activeSubTab
@@ -2708,9 +3392,9 @@ function Lib:UpdateSubTabs(spec, active)
     bar:SetFrameLevel(baseLevel + 10)
     bar:EnableMouse(false)
 
-    local availW = bar:GetWidth() or 0
+    local availW = Lib:SafeNum(bar:GetWidth(), 0) or 0
     if availW < 120 then
-        local frameW = (self.frame and self.frame:GetWidth()) or 860
+        local frameW = (self.frame and Lib:SafeNum(self.frame:GetWidth(), 860)) or 860
         availW = frameW - INSET_LEFT + INSET_RIGHT - 40
     end
 
@@ -2792,7 +3476,7 @@ function Lib:UpdateSubTabs(spec, active)
         local ok, text, r, g, b = pcall(spec.getSubTabStatus, spec)
         if ok and type(text) == "string" and text ~= "" then
             self.subTabStatus:SetText(text)
-            local statusW = math.max(80, (self.subTabStatus:GetStringWidth() or (string.len(text) * 6.5)) + 16)
+            local statusW = math.max(80, (Lib:SafeNum(self.subTabStatus:GetStringWidth(), nil) or (string.len(text) * 6.5)) + 16)
             self.subTabStatus:ClearAllPoints()
             if lastBtn and (x + statusW <= availW) then
                 self.subTabStatus:SetPoint("LEFT", lastBtn, "RIGHT", 12, 0)
@@ -2810,11 +3494,7 @@ function Lib:UpdateSubTabs(spec, active)
     local barH = math.abs(y) + tabH + 6
     bar:SetHeight(barH)
     bar:Show()
-    if self.scroll and self.inset then
-        self.scroll:ClearAllPoints()
-        self.scroll:SetPoint("TOPLEFT", self.inset, "TOPLEFT", 0, -(10 + barH + 6))
-        self.scroll:SetPoint("BOTTOMRIGHT", self.inset, "BOTTOMRIGHT", -22, 8)
-    end
+    self:PlaceScroll(10 + barH + 6)
     return true
 end
 
@@ -2915,7 +3595,7 @@ function Lib:ShowPage(pageId, subTab)
         self.rows = host.rows or {}
         self:RefreshPage()
         self:ApplySearch()
-        if self.scroll then
+        if self.scroll and Trim(self.query or "") == "" then
             self.scroll:SetVerticalScroll(0)
         end
         self:UpdateSidebar()
@@ -2938,6 +3618,9 @@ function Lib:ShowPage(pageId, subTab)
     elseif pageId == "About" then
         self.rows = {}
         self:BuildAboutCard(host)
+    elseif pageId == "Usage" and not (spec and type(spec.buildContent) == "function") then
+        self.rows = {}
+        self:BuildUsageDiagnostics(host)
     elseif active and spec and (hasSubTabs or type(spec.buildContent) == "function") then
         if hasSubTabs then
             local list = spec.subTabs
@@ -3001,7 +3684,7 @@ function Lib:ShowPage(pageId, subTab)
     self._building = false
     host.rows = self.rows
     self:ApplySearch()
-    if self.scroll then
+    if self.scroll and Trim(self.query or "") == "" then
         self.scroll:SetVerticalScroll(0)
     end
     self:UpdateSidebar()
@@ -3073,6 +3756,8 @@ function Lib:UpdateSidebar()
                 label:SetTextColor(side.missingIdle[1], side.missingIdle[2], side.missingIdle[3])
             elseif selected then
                 label:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+            elseif tab._searchMatch then
+                label:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
             else
                 label:SetTextColor(side.installedIdle[1], side.installedIdle[2], side.installedIdle[3])
             end
@@ -3133,8 +3818,11 @@ function Lib:SidebarWheel(delta)
     self._navWheeling = true
     scroll:SetVerticalScroll(pos)
     local bar = self.navBar
-    if bar and bar.SetValue and bar.GetValue and abs((bar:GetValue() or 0) - pos) > 0.5 then
-        bar:SetValue(pos)
+    if bar and bar.SetValue and bar.GetValue then
+        local curVal = bar:GetValue()
+        if (issecretvalue and issecretvalue(curVal)) or type(curVal) ~= "number" or abs(curVal - pos) > 0.5 then
+            bar:SetValue(pos)
+        end
     end
     self._navWheeling = false
 end
@@ -3225,14 +3913,14 @@ function Lib:SyncSidebar()
     if not sidebar or not scroll or not child then
         return
     end
-    local viewH = scroll:GetHeight() or 0
+    local viewH = self:SafeNum(scroll:GetHeight(), 0)
     if viewH < 1 and self.frame and self.frame.GetHeight then
-        viewH = (self.frame:GetHeight() or 0) - 76 - 48
+        viewH = self:SafeNum(self.frame:GetHeight(), 0) - 76 - 48
     end
     if viewH < 1 then
         return
     end
-    local childH = child:GetHeight() or 0
+    local childH = self:SafeNum(child:GetHeight(), 0)
     local overflow = childH > viewH + 1
     local anchorsChanged = self.navOverflow ~= overflow
     if anchorsChanged then
@@ -3245,9 +3933,9 @@ function Lib:SyncSidebar()
             scroll:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -4, 2)
         end
     end
-    local viewW = scroll:GetWidth()
+    local viewW = self:SafeNum(scroll:GetWidth())
     if anchorsChanged or not viewW or viewW < 40 then
-        local sideW = sidebar:GetWidth()
+        local sideW = self:SafeNum(sidebar:GetWidth())
         if not sideW or sideW < 40 then
             sideW = 176
         end
@@ -3332,6 +4020,8 @@ function Lib:RebuildSidebar()
     self.sideContent = content
     local buttons = {}
     self.sideButtons = buttons
+    local sideGroups = {}
+    self.sideGroups = sideGroups
     local y = 0
     local groups = self.groupOrder or {}
     for g = 1, #groups do
@@ -3344,10 +4034,14 @@ function Lib:RebuildSidebar()
         head:SetPoint("TOPLEFT", content, "TOPLEFT", 14, y)
         head:SetText(string.upper(group.title or ""))
         head:SetTextColor(0.68, 0.65, 0.58)
+        local grpRec = { head = head, items = {} }
+        sideGroups[#sideGroups + 1] = grpRec
         y = y - 16
         local ids = group.ids or {}
+        local xiusMapsActive = (_G.XiusMaps ~= nil) or (C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("XiusMaps"))
         for n = 1, #ids do
             local id = ids[n]
+            if not (id == "FlightMap" and xiusMapsActive) then
             local entry = self:CatalogEntry(id) or { id = id, menuTitle = id }
             local tab = CreateFrame("Button", nil, content)
             tab:SetHeight(20)
@@ -3370,13 +4064,17 @@ function Lib:RebuildSidebar()
             label:SetPoint("RIGHT", tab, "RIGHT", -6, 0)
             label:SetJustifyH("LEFT")
             label:SetWordWrap(false)
-            label:SetText(entry.menuTitle or entry.title or id)
+            local baseLabel = entry.menuTitle or entry.title or id
+            label:SetText(baseLabel)
             tab.wash = wash
             tab.mark = mark
             tab.label = label
+            tab.itemId = id
+            tab.baseLabel = baseLabel
             tab.installed = false
             tab.selected = false
             buttons[id] = tab
+            grpRec.items[#grpRec.items + 1] = tab
             local itemId = id
             tab:SetScript("OnEnter", function(self)
                 if self.installed and not self.selected and self.label then
@@ -3399,7 +4097,7 @@ function Lib:RebuildSidebar()
                     text:SetTextColor(c.missingLabel[1], c.missingLabel[2], c.missingLabel[3])
                 elseif not self.installed then
                     text:SetTextColor(c.missingIdle[1], c.missingIdle[2], c.missingIdle[3])
-                elseif self.selected then
+                elseif self.selected or self._searchMatch then
                     text:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
                 else
                     text:SetTextColor(c.installedIdle[1], c.installedIdle[2], c.installedIdle[3])
@@ -3417,6 +4115,7 @@ function Lib:RebuildSidebar()
                 end)
             end
             y = y - 22
+            end
         end
     end
     local listHeight = 12 - y
@@ -3517,6 +4216,19 @@ local function SettingsDB()
     return XiusCoreDB
 end
 
+function Lib:SafeNum(v, fallback)
+    if issecretvalue then
+        local ok, s = pcall(issecretvalue, v)
+        if not ok or s then
+            return fallback
+        end
+    end
+    if type(v) ~= "number" then
+        return fallback
+    end
+    return v
+end
+
 function Lib:SaveWindow()
     local frame = self.frame
     if not frame then
@@ -3525,12 +4237,12 @@ function Lib:SaveWindow()
     local db = SettingsDB()
     local point, _, relativePoint, x, y = frame:GetPoint(1)
     db.window = {
-        point = point or "CENTER",
-        relativePoint = relativePoint or "CENTER",
-        x = x or 0,
-        y = y or 0,
-        width = frame:GetWidth(),
-        height = frame:GetHeight(),
+        point = (type(point) == "string" and not (issecretvalue and issecretvalue(point))) and point or "CENTER",
+        relativePoint = (type(relativePoint) == "string" and not (issecretvalue and issecretvalue(relativePoint))) and relativePoint or "CENTER",
+        x = self:SafeNum(x, 0),
+        y = self:SafeNum(y, 0),
+        width = self:SafeNum(frame:GetWidth(), 860),
+        height = self:SafeNum(frame:GetHeight(), 560),
     }
 end
 
@@ -3580,15 +4292,19 @@ function Lib:CreateWindow()
         native = true
     else
         frame = CreateFrame("Frame", "XiusUISettingsLibFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-        if frame.SetBackdrop then
+        frame:SetSize(860, 560)
+        Lib:GuardBackdrop(frame)
+        if Lib:HasReadableSize(frame) and frame.SetBackdrop then
             frame:SetBackdrop({
-                bgFile = "Interface\\Buttons\\WHITE8X8",
-                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-                edgeSize = 14,
+                bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+                edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+                tile = true,
+                tileSize = 32,
+                edgeSize = 16,
                 insets = { left = 4, right = 4, top = 4, bottom = 4 },
             })
-            frame:SetBackdropColor(0.07, 0.06, 0.06, 0.80)
-            frame:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 1)
+            frame:SetBackdropColor(0.06, 0.06, 0.08, 0.94)
+            frame:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 0.95)
         end
     end
     frame:SetSize(860, 560)
@@ -3624,6 +4340,7 @@ function Lib:CreateWindow()
         end
     end)
     frame:SetScript("OnShow", function(self)
+        Lib:EnforceStrata()
         if self.SetTitle then
             pcall(self.SetTitle, self, "Xius Core")
         end
@@ -3654,12 +4371,15 @@ function Lib:CreateWindow()
         pcall(frame.SetTitle, frame, "Xius Core")
     end
     PlaceWindowTitle(frame)
+    InstallCombatSafeClose(frame)
     if frame.portrait then
         frame.portrait:Hide()
     end
     if frame.PortraitContainer then
         frame.PortraitContainer:Hide()
     end
+    -- Esc still closes via UISpecialFrames, but CloseSpecialWindows can be blocked in combat;
+    -- the custom X / footer Close always use SafeHideSettings instead.
     if UISpecialFrames then
         local listed = false
         for i = 1, #UISpecialFrames do
@@ -3744,6 +4464,15 @@ function Lib:CreateWindow()
         self:SetText("")
         self:ClearFocus()
     end)
+    search:SetScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+    end)
+    if search.clearButton and search.clearButton.HookScript then
+        search.clearButton:HookScript("OnClick", function()
+            Lib.query = ""
+            Lib:ApplySearch()
+        end)
+    end
     self.search = search
 
     local unlock = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
@@ -3813,13 +4542,13 @@ function Lib:CreateWindow()
 
     local scroll = CreateFrame("ScrollFrame", "XiusUISettingsLibScroll", inset, "UIPanelScrollFrameTemplate")
     scroll:SetFrameLevel(inset:GetFrameLevel() + 2)
-    scroll:SetPoint("TOPLEFT", inset, "TOPLEFT", 0, -46)
-    scroll:SetPoint("BOTTOMRIGHT", inset, "BOTTOMRIGHT", -22, 8)
     local child = CreateFrame("Frame", nil, scroll)
     child:SetSize(520, 800)
     scroll:SetScrollChild(child)
     self.scroll = scroll
     self.child = child
+    self.inset = self.inset or inset
+    self:PlaceScroll(46)
     local barName = scroll:GetName()
     local bar = scroll.ScrollBar or (barName and _G[barName .. "ScrollBar"])
     if bar then
@@ -3854,7 +4583,7 @@ function Lib:CreateWindow()
                 Lib:UpdateSubTabs(spec, true)
             end
         end
-        local width = scroll:GetWidth()
+        local width = Lib:SafeNum(scroll:GetWidth(), nil)
         if width and width > 80 then
             child:SetWidth(width)
             Lib:ApplySearch()
@@ -3898,9 +4627,7 @@ function Lib:CreateWindow()
     reloadBtn:SetScript("OnClick", function()
         ReloadUI()
     end)
-    closeBtn:SetScript("OnClick", function()
-        frame:Hide()
-    end)
+    WireCloseButton(closeBtn, frame)
     self.globalBtn = globalBtn
     self.charBtn = charBtn
 
@@ -3922,7 +4649,7 @@ function Lib:CreateWindow()
             return
         end
         frame:StopMovingOrSizing()
-        local width = scroll:GetWidth()
+        local width = Lib:SafeNum(scroll:GetWidth(), nil)
         if width and width > 0 then
             child:SetWidth(width)
         end

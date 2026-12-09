@@ -29,9 +29,15 @@ function UI:Refresh()
 end
 
 function UI:ApplyLibraryPolicy()
+    -- Settings window stays in DIALOG, on top, above floating addon bars.
+    local lib = SettingsLib()
+    if lib and lib.EnforceStrata then
+        lib:EnforceStrata()
+    end
 end
 
-local PROFILE_KEYS = { "general", "quest", "qol", "threat", "xprep", "graphics", "marks", "killstreak" }
+local PROFILE_KEYS = { "general", "quest", "qol", "flightMap", "tooltip", "threat", "xprep", "graphics", "marks", "killstreak", "itsdead" }
+local CORE_PROFILE_KEYS = { general = true, qol = true, flightMap = true, tooltip = true }
 
 local function CopyValue(value, seen)
     if type(value) ~= "table" then
@@ -52,7 +58,7 @@ local function CopyValue(value, seen)
 end
 
 local function LiveSettings(key)
-    if (key == "qol" or key == "general") and type(XiusCoreDB) == "table" and type(XiusCoreDB[key]) == "table" then
+    if CORE_PROFILE_KEYS[key] and type(XiusCoreDB) == "table" and type(XiusCoreDB[key]) == "table" then
         return XiusCoreDB[key]
     end
     if type(XiusUIDB) == "table" then
@@ -97,7 +103,7 @@ local function ApplySnapshot(shot)
         local src = shot[key]
         if type(src) == "table" then
             WriteTable(XiusUIDB, key, src)
-            if shot.coreSettings and (key == "qol" or key == "general") then
+            if shot.coreSettings and CORE_PROFILE_KEYS[key] then
                 if type(XiusCoreDB) ~= "table" then
                     XiusCoreDB = {}
                 end
@@ -112,13 +118,21 @@ function XiusUI:ApplyProfileModules()
     if general and general.accent and self.Media and self.Media.ApplyAccent then
         self.Media:ApplyAccent(general.accent.r, general.accent.g, general.accent.b)
     end
+    if general and self.Movers then
+        if self.Movers.SetGridEnabled then
+            pcall(self.Movers.SetGridEnabled, self.Movers, general.moverGrid ~= false)
+        end
+        if self.Movers.SetSnapEnabled then
+            pcall(self.Movers.SetSnapEnabled, self.Movers, general.moverSnap ~= false)
+        end
+    end
     local modules = self.modules
     if not modules then
         return
     end
     local threat = modules.Threat
     if threat and threat.ApplySettings then
-        pcall(threat.ApplySettings)
+        pcall(threat.ApplySettings, true)
     end
     local xp = modules.XPRep
     if xp and xp.ApplySettings then
@@ -148,6 +162,26 @@ function XiusUI:ApplyProfileModules()
     if qol and qol.Apply then
         pcall(qol.Apply, qol)
     end
+    local afk = modules.PvPAFK
+    if afk and afk.Apply then
+        pcall(afk.Apply, afk)
+    end
+    local flightMap = modules.FlightMap
+    if flightMap and flightMap.Apply then
+        pcall(flightMap.Apply, flightMap)
+    end
+    local tooltip = modules.Tooltip
+    if tooltip and tooltip.Apply then
+        pcall(tooltip.Apply, tooltip)
+    end
+    local chatHistory = modules.ChatHistory
+    if chatHistory and chatHistory.Apply then
+        pcall(chatHistory.Apply, chatHistory)
+    end
+    local gold = modules.AccountGold
+    if gold and gold.SyncEvents then
+        pcall(gold.SyncEvents, gold)
+    end
     local quest = modules.Quest
     if quest and quest.SetEnabled and XiusUIDB and XiusUIDB.quest then
         pcall(quest.SetEnabled, quest, XiusUIDB.quest.enabled ~= false)
@@ -159,6 +193,13 @@ function XiusUI:ApplyProfileModules()
     local streak = modules.KillStreak
     if streak and streak.ApplySettings then
         pcall(streak.ApplySettings, streak)
+    end
+    local xmaps = _G.XiusMaps
+    if type(xmaps) == "table" then
+        local wmod = xmaps.GetModule and xmaps:GetModule("worldmap")
+        if wmod and wmod.Refresh then pcall(wmod.Refresh, wmod) end
+        if xmaps.Tweaks and xmaps.Tweaks.ApplyAll then pcall(xmaps.Tweaks.ApplyAll, false) end
+        if xmaps.Flight and xmaps.Flight.OnConfigChanged then pcall(xmaps.Flight.OnConfigChanged) end
     end
 end
 
@@ -400,6 +441,9 @@ function XiusUI:OpenOptions(page, subTab)
     local lib = SettingsLib()
     if lib and lib.Open then
         lib:Open(page, subTab)
+        if lib.EnforceStrata then
+            lib:EnforceStrata()
+        end
     end
 end
 
@@ -407,6 +451,9 @@ function XiusUI:ToggleOptions(page, subTab)
     local lib = SettingsLib()
     if lib and lib.Toggle then
         lib:Toggle(page, subTab)
+        if lib.EnforceStrata then
+            lib:EnforceStrata()
+        end
     end
 end
 
@@ -426,12 +473,12 @@ local SLASH_PAGES = {
     gear = "GearSet",
     xgs = "GearSet",
     xiusgearset = "GearSet",
-    instances = "Instances",
-    instance = "Instances",
-    dungeon = "Instances",
-    dungeons = "Instances",
-    xi = "Instances",
-    xiusinstances = "Instances",
+    instances = "Maps",
+    instance = "Maps",
+    dungeon = "Maps",
+    dungeons = "Maps",
+    xi = "Maps",
+    xiusinstances = "Maps",
     debug = "Debug",
     xdebug = "Debug",
     xiusdebug = "Debug",
@@ -459,6 +506,11 @@ local SLASH_PAGES = {
     tip = "Tooltip",
     flight = "FlightMap",
     flightmap = "FlightMap",
+    map = "Maps",
+    maps = "Maps",
+    xmap = "Maps",
+    xmaps = "Maps",
+    xiusmaps = "Maps",
     usage = "Usage",
     -- Standard Xius slash names also work as /xius <name>.
     xthreat = "Threat",
@@ -466,7 +518,7 @@ local SLASH_PAGES = {
     xmark = "Marks",
     xdead = "ItsDead",
     xgear = "GearSet",
-    xinst = "Instances",
+    xinst = "Maps",
     xbug = "Debug",
     xgfx = "Graphics",
     xkill = "KillStreak",
@@ -475,10 +527,8 @@ local SLASH_PAGES = {
 }
 
 SLASH_XIUSUI1 = "/xius"
--- Legacy aliases stay bound silently so old macros keep working.
-SLASH_XIUSUI2 = "/xiusui"
-SLASH_XIUSUI3 = "/xiuscore"
-SLASH_XIUSUI4 = "/xc"
+SLASH_XIUSUI2 = "/xiuscore"
+SLASH_XIUSUI3 = "/xc"
 SlashCmdList.XIUSUI = function(message)
     local Lib = SettingsLib()
     if not Lib or not Lib.Open then
@@ -506,8 +556,10 @@ SlashCmdList.XIUSUI = function(message)
         Lib:Open("ItsDead")
     elseif text == "gear set" or text == "gearset" then
         Lib:Open("GearSet")
-    elseif text == "instances" or text == "instance" or text == "xi" then
-        Lib:Open("Instances")
+    elseif text == "instances" or text == "instance" or text == "dungeon" or text == "dungeons" or text == "xi" or text == "xinst" then
+        Lib:Open("Maps", "dungeons")
+    elseif (text == "flight" or text == "flightmap") and (_G.XiusMaps ~= nil) then
+        Lib:Open("Maps", "flightmap")
     elseif text == "debug" or text == "xdebug" or text == "xius debug" then
         Lib:Open("Debug")
     elseif text == "gold" then

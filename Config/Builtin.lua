@@ -1,7 +1,7 @@
 local addonName, ns = ...
 
 --[[
-    Quality of Life and General live in Xius UI Core.
+    Quality of Life and General live in Xius Core.
     Both register with the shared settings window on every load.
 ]]
 
@@ -53,7 +53,7 @@ Lib:RegisterModule({
     builtin = true,
     subTabs = {
         { id = "general", text = "General" },
-        { id = "automation", text = "Training & Automation" },
+        { id = "automation", text = "PvP & Automation" },
         { id = "social", text = "Social & Group" },
         { id = "interface", text = "Interface & Combat" },
     },
@@ -102,6 +102,50 @@ Lib:RegisterModule({
                 SetQoL("repairMode", value)
             end)
         elseif activeTab == "automation" then
+            api:AddSection("PvP AFK")
+            api:AddCheckbox("PvP AFK 30s Countdown Warning", function()
+                return Flag("pvpAfkWarning", true)
+            end, function(value)
+                SetQoL("pvpAfkWarning", value)
+            end, "Inside a battleground, shows a countdown for the last 30 seconds before the 5-minute AFK kick. Moving, casting, entering combat, or clicking the world hides it. On by default.")
+            local soundRow = api:AddCheckbox("Play Warning Sound on PvP AFK Alert", function()
+                return Flag("pvpAfkSound", false)
+            end, function(value)
+                SetQoL("pvpAfkSound", value)
+            end, "Plays once when the banner appears. Off by default.")
+            if soundRow then
+                soundRow.controlWidth = 146
+                if soundRow.Reflow then
+                    soundRow:Reflow()
+                end
+                local testBtn
+                local created
+                local okBtn = pcall(function()
+                    created = CreateFrame("Button", nil, soundRow, "UIPanelButtonTemplate")
+                end)
+                if okBtn and created then
+                    testBtn = created
+                else
+                    testBtn = CreateFrame("Button", nil, soundRow)
+                end
+                testBtn:SetSize(112, 22)
+                testBtn:SetText("Test Alert")
+                if soundRow.checkButton then
+                    testBtn:SetPoint("RIGHT", soundRow.checkButton, "LEFT", -8, 0)
+                else
+                    testBtn:SetPoint("RIGHT", soundRow, "RIGHT", -56, 0)
+                end
+                testBtn:SetFrameLevel((soundRow:GetFrameLevel() or 1) + 5)
+                testBtn:SetScript("OnClick", function()
+                    local afk = XiusUI.modules and XiusUI.modules.PvPAFK
+                    if afk and afk.TestAlert then
+                        afk:TestAlert()
+                    end
+                end)
+                if soundRow.searchText then
+                    soundRow.searchText = soundRow.searchText .. " test alert preview"
+                end
+            end
             api:AddSection("Training and automation")
             api:AddCheckbox("Train All button", function()
                 return Flag("trainAllButton", true)
@@ -264,6 +308,21 @@ Lib:RegisterModule({
             end, function(value)
                 SetQoL("saveChatHistory", value)
             end, "Keeps the last 200 lines per chat window (Combat Log excluded) in XiusUIDB so they come back after /reload or relog.")
+            api:AddCheckbox("Chat copy button", function()
+                return Flag("chatCopyButton", true)
+            end, function(value)
+                SetQoL("chatCopyButton", value)
+            end, "Adds a small copy icon in the top right corner of each chat window. Click it to open a window with the chat text already selected, then press Ctrl+C.")
+            api:AddCheckbox("Scroll chat history with Up/Down arrow keys", function()
+                return Flag("chatHistoryArrows", true)
+            end, function(value)
+                SetQoL("chatHistoryArrows", value)
+            end, "Lets Up and Down in the chat box scroll through the last 50 messages you sent this session, without holding Alt. Channel and whisper targets are restored with each message.")
+            api:AddCheckbox("Enable copyable quest links in chat", function()
+                return Flag("questLinkCopy", true)
+            end, function(value)
+                SetQoL("questLinkCopy", value)
+            end, "Shift-click inserts a quest link into the active chat box. Clicking opens a compact copy window with Quest Name, Chat Link, or Quest ID already selected for Ctrl+C.")
             api:AddButtonRow("Clear saved chat", "Clear Saved Chat", function()
                 local chat = XiusUI.modules and XiusUI.modules.ChatHistory
                 if chat and chat.Clear then
@@ -343,12 +402,7 @@ Lib:RegisterModule({
             return Flag("highResArt", true)
         end, function(value)
             SetFlightMap("highResArt", value)
-        end, "Composites high-resolution world map tiles onto the flight map canvas instead of the low-res parchment background.")
-        api:AddCheckbox("Use OpenMap / map pack textures when loaded", function()
-            return Flag("preferOpenMapPack", true)
-        end, function(value)
-            SetFlightMap("preferOpenMapPack", value)
-        end, "Automatically uses enhanced OpenMap continent tiles when available, falling back cleanly to Blizzard high-res art.")
+        end)
         api:AddCheckbox("Reveal unexplored areas", function()
             return Flag("revealUnexplored", true)
         end, function(value)
@@ -445,6 +499,28 @@ Lib:RegisterModule({
         end, function(r, g, b)
             SetTooltip("otherGuildColor", { r = r, g = g, b = b })
         end, "Color used for players in other guilds.")
+
+        api:AddSection("Layout")
+        api:AddCheckbox("Word-wrap long tooltip lines", function()
+            return Flag("wordWrapLongLines", true)
+        end, function(value)
+            SetTooltip("wordWrapLongLines", value)
+        end, "Wraps long single-line tooltip text (quest objectives and descriptions) onto multiple lines instead of stretching the tooltip across the screen.")
+        api:AddSlider("Max tooltip width", 260, 500, 10, function()
+            local width = tonumber(db.maxTooltipWidth)
+            if not width then
+                return 340
+            end
+            if width < 260 then
+                return 260
+            end
+            if width > 500 then
+                return 500
+            end
+            return width
+        end, function(value)
+            SetTooltip("maxTooltipWidth", value)
+        end, "Maximum width in pixels for a single tooltip text line before it wraps. Default 340.")
     end,
 })
 
@@ -462,6 +538,20 @@ Lib:RegisterModule({
         local general = GeneralDB()
         general.showMinimap = true
         general.chat = true
+        general.moverGrid = true
+        general.moverSnap = true
+        general.accent = { r = 0.898039, g = 0.662745, b = 0.235294 }
+        if XiusUI.Media and XiusUI.Media.ApplyAccent then
+            XiusUI.Media:ApplyAccent(general.accent.r, general.accent.g, general.accent.b)
+        end
+        if XiusUI.Movers then
+            if XiusUI.Movers.SetGridEnabled then
+                XiusUI.Movers:SetGridEnabled(true)
+            end
+            if XiusUI.Movers.SetSnapEnabled then
+                XiusUI.Movers:SetSnapEnabled(true)
+            end
+        end
         if XiusUI.RefreshMinimapButton then
             XiusUI:RefreshMinimapButton()
         end
@@ -472,11 +562,14 @@ Lib:RegisterModule({
         if gold and gold.ResetSettings then
             gold:ResetSettings()
         end
+        if Lib.RefreshPage then
+            Lib:RefreshPage()
+        end
     end,
     buildContent = function(_, api)
         local general = GeneralDB()
         api:AddSection("General")
-        api:AddNote("Minimap button: Left-Click opens this window, Right-Click toggles frame movers, Middle-Click opens Xius Instances when it is loaded, and Drag moves the icon. Reset Window puts the window back in the middle of the screen at its original size.")
+        api:AddNote("Minimap button: Left-Click opens this window, Right-Click toggles frame movers, and Drag moves the icon. Reset Window puts the window back in the middle of the screen at its original size.")
         api:AddCheckbox("Show Minimap Button", function()
             return general.showMinimap ~= false
         end, function(value)
@@ -484,7 +577,7 @@ Lib:RegisterModule({
             if XiusUI.RefreshMinimapButton then
                 XiusUI:RefreshMinimapButton()
             end
-        end, "Left-Click: Open Settings. Right-Click: Toggle Frame Movers. Middle-Click: Open Xius Instances (when loaded). Drag: Move Minimap Icon.")
+        end, "Left-Click: Open Settings. Right-Click: Toggle Frame Movers. Drag: Move Minimap Icon.")
         api:AddCheckbox("Shell chat notices", function()
             return general.chat ~= false
         end, function(value)
@@ -496,13 +589,33 @@ Lib:RegisterModule({
             end
         end)
 
+        api:AddSection("Frame Movers")
+        api:AddCheckbox("Show alignment grid when frames are unlocked", function()
+            return general.moverGrid ~= false
+        end, function(value)
+            if XiusUI and XiusUI.Movers and XiusUI.Movers.SetGridEnabled then
+                XiusUI.Movers:SetGridEnabled(value)
+            else
+                general.moverGrid = value and true or false
+            end
+        end, "Displays a subtle alignment grid and center crosshair while Unlock Frames is active.")
+        api:AddCheckbox("Snap dragged frames (6px)", function()
+            return general.moverSnap ~= false
+        end, function(value)
+            if XiusUI and XiusUI.Movers and XiusUI.Movers.SetSnapEnabled then
+                XiusUI.Movers:SetSnapEnabled(value)
+            else
+                general.moverSnap = value and true or false
+            end
+        end, "Snaps dragged Xius frames within 6 pixels of the screen center or adjacent Xius frame edges, with gold guide lines.")
+
         local gold = XiusUI.modules and XiusUI.modules.AccountGold
         if gold and gold.GetDB then
             local function GoldDB()
                 return gold:GetDB()
             end
             api:AddSection("Account Gold")
-            api:AddNote("The bag still shows only this character's gold. Hover the coins to see every saved character on the account, richest first. On Forever, full First Last names are stored so two characters named Xius stay separate. Type /xius gold to print the raw saved list.")
+            api:AddNote("The bag still shows only this character's gold. Hover the coins to see every saved character on the account, richest first, or Shift+Right-Click the coins to remove old/renamed characters. On Forever, full First Last names are stored so two characters named Xius stay separate. Type /xius gold to print the raw saved list.")
             api:AddCheckbox("Enable Account Gold Tracking", function()
                 return GoldDB().enabled ~= false
             end, function(value)
@@ -521,11 +634,26 @@ Lib:RegisterModule({
             end, function(value)
                 GoldDB().hideZero = value and true or false
             end, "Leaves out characters who have no gold saved.")
-            api:AddButton("Prune / Reset Character Gold Data", function()
-                if gold.PromptPrune then
-                    gold:PromptPrune()
-                end
-            end)
+            api:AddButtonGroup({
+                {
+                    text = "Manage Characters...",
+                    width = 165,
+                    onClick = function()
+                        if gold.OpenManager then
+                            gold:OpenManager()
+                        end
+                    end,
+                },
+                {
+                    text = "Prune All Except You",
+                    width = 165,
+                    onClick = function()
+                        if gold.PromptPrune then
+                            gold:PromptPrune()
+                        end
+                    end,
+                },
+            })
         end
     end,
 })
@@ -551,7 +679,9 @@ Lib:RegisterModule({
             api:AddNote("Enable XiusLayer to configure layer swapping and hosting.")
             return
         end
-        api:AddNote("Type /xlayer to open the Layer Swap panel. The Xius Core minimap icon opens Settings with Left-Click, toggles frame movers with Right-Click, opens Xius Instances with Middle-Click when loaded, and moves with Drag.")
+        api:AddNote("Type /xlayer to open the Layer Swap panel. The Xius Core minimap icon opens Settings with Left-Click, toggles frame movers with Right-Click, and moves with Drag.")
+        api:AddNote("Blizzard's 1.60.1 hotfix obfuscated layer IDs inside UnitGUID and made restricted unit identities secret values. Xius Layer Swap can no longer read a numeric layer, so Request Layer Swap uses smart host rotation: each online addon host is skipped for 5 minutes after a request, and the next click asks a different host.")
+        api:AddNote("Addon users share a peer layer graph. While grouped in the same zone, a visible party member is your cluster and a hidden one is a confirmed different layer. Swap requests ask a different cluster first, then unknown hosts, and skip your own cluster. After you join a host, click the phase arrow above chat. Auto-leave waits until that shift finishes or the phase timer ends.")
         api:AddSection("Hosting")
         api:AddCheckbox("Host swaps for others", layer.isHosting, layer.setHosting, "Invite players who ask for a layer while you are alone.")
         api:AddCheckbox("Pause hosting in combat", layer.getCombatPause, layer.setCombatPause, "Stop inviting while you are in combat.")
@@ -564,8 +694,11 @@ Lib:RegisterModule({
         if layer.isForever and layer.isForever() then
             api:AddCheckbox("Only new layers", layer.getNewOnly, layer.setNewOnly, "Skip layers you were on in this zone in the last hour.")
             api:AddCheckbox("Auto leave host group", layer.getAutoLeave, layer.setAutoLeave, "Leave the host's group a few seconds after swapping.")
+            if layer.getPhaseTimeout and layer.setPhaseTimeout then
+                api:AddSlider("Phase arrow wait (sec)", 5, 60, 1, layer.getPhaseTimeout, layer.setPhaseTimeout)
+            end
         end
-        api:AddCheckbox("Read layer automatically", layer.getSelfRead, layer.setSelfRead, "Briefly show nameplates to detect your layer when unknown.")
+        api:AddCheckbox("Read layer automatically", layer.getSelfRead, layer.setSelfRead, "Nameplate reads stay guarded. On 1.60.1, hops use host rotation instead of a layer id.")
 
         api:AddSection("Appearance & Windows")
         api:AddCheckbox("Show mini bar", layer.getMiniShown, layer.setMiniShown, "Show the compact floating layer micro-bar.")

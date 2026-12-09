@@ -3,7 +3,6 @@ local addonName, ns = ...
 --[[
     Round minimap button.
     Left-click opens settings. Right-click toggles frame movers.
-    Middle-click toggles Xius Instances when that addon is loaded.
     Drag moves the icon. Angle lives on XiusCoreDB.minimapAngle.
 ]]
 
@@ -72,17 +71,6 @@ local function Shown()
     return true
 end
 
-local function InstancesLoaded()
-    if not (C_AddOns and C_AddOns.IsAddOnLoaded) then
-        return false
-    end
-    local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusInstances")
-    if not ok or (XiusCore and XiusCore.Hidden and XiusCore:Hidden(loaded)) then
-        return false
-    end
-    return loaded == true
-end
-
 local function ShowTip(owner)
     if not GameTooltip or not owner then
         return
@@ -92,9 +80,6 @@ local function ShowTip(owner)
     GameTooltip:SetText("Xius Core", accent[1], accent[2], accent[3])
     GameTooltip:AddLine("Left-Click: Open Settings", 1, 1, 1)
     GameTooltip:AddLine("Right-Click: Toggle Frame Movers", 1, 1, 1)
-    if InstancesLoaded() then
-        GameTooltip:AddLine("Middle-Click: Open Xius Instances", 1, 1, 1)
-    end
     GameTooltip:AddLine("Drag: Move Minimap Icon", 0.8, 0.8, 0.8)
     GameTooltip:Show()
 end
@@ -122,31 +107,6 @@ local function OpenSettings()
         lib:Toggle()
     elseif XiusUI.ToggleOptions then
         XiusUI:ToggleOptions()
-    end
-end
-
-local function OpenInstances()
-    if not InstancesLoaded() then
-        if XiusUI and XiusUI.Print then
-            XiusUI:Print("Xius Instances is not loaded.", true)
-        end
-        return
-    end
-    local xi = _G.XiusInstances
-    if xi and type(xi.ToggleMap) == "function" then
-        pcall(xi.ToggleMap, xi)
-        return
-    end
-    if type(_G.XiusInstances_ToggleMap) == "function" then
-        pcall(_G.XiusInstances_ToggleMap)
-        return
-    end
-    if SlashCmdList and type(SlashCmdList.XIUSINSTANCES) == "function" then
-        pcall(SlashCmdList.XIUSINSTANCES, "")
-        return
-    end
-    if XiusUI and XiusUI.Print then
-        XiusUI:Print("Xius Instances is not loaded.", true)
     end
 end
 
@@ -208,7 +168,7 @@ local function CreateButton()
     button:SetSize(31, 31)
     button:SetFrameStrata("MEDIUM")
     button:SetFrameLevel(8)
-    button:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
 
     local background = button:CreateTexture(nil, "BACKGROUND")
@@ -281,8 +241,6 @@ local function CreateButton()
         end
         if mouseButton == "RightButton" then
             ToggleMovers()
-        elseif mouseButton == "MiddleButton" then
-            OpenInstances()
         else
             OpenSettings()
         end
@@ -341,8 +299,6 @@ end)
 function XiusUI_OnAddonCompartmentClick(_, mouseButton)
     if mouseButton == "RightButton" then
         ToggleMovers()
-    elseif mouseButton == "MiddleButton" then
-        OpenInstances()
     else
         OpenSettings()
     end

@@ -3,7 +3,7 @@ local addonName, ns = ...
 --[[
     Built-in quest log collapse arrow (Quality of Life).
     Lives in XiusCoreDB.qol.questLogCollapse.
-    Works on the default world-map quest list (and OpenMap when present).
+    Works on the default world-map quest list and XiusMaps.
     All Show/Hide/SetShown work is deferred while InCombatLockdown().
 ]]
 
@@ -93,7 +93,7 @@ end
 local function Say(text)
     local frame = DEFAULT_CHAT_FRAME
     if frame then
-        frame:AddMessage("|cffffd100Xius Core:|r " .. text)
+        frame:AddMessage("|cffFFD100[Xius Core]|r " .. text)
     end
 end
 
@@ -199,11 +199,13 @@ end
 
 local function ApplyArrow(button, collapsed)
     local icon = button.icon
+    -- Expanded (open): point LEFT (<) = collapse inward.
+    -- Collapsed (closed): point RIGHT (>) = expand outward.
     if icon and icon.SetAtlas and icon.SetRotation and ArrowAtlasReady() then
         if button.arrowCollapsed ~= collapsed or not button.arrowUsesAtlas then
             icon:SetAtlas(ATLAS)
             icon:SetSize(16, 16)
-            icon:SetRotation(collapsed and math.pi or 0)
+            icon:SetRotation(collapsed and 0 or math.pi)
             button.arrowCollapsed = collapsed
             button.arrowUsesAtlas = true
         end
@@ -216,7 +218,7 @@ local function ApplyArrow(button, collapsed)
     end
     button.arrowUsesAtlas = false
     button.label:Show()
-    button.label:SetText(collapsed and "<" or ">")
+    button.label:SetText(collapsed and ">" or "<")
 end
 
 local function Paint(button, hot, down)
@@ -225,14 +227,21 @@ local function Paint(button, hot, down)
     end
     button.paintHot = hot
     button.paintDown = down
-    if button.SetBackdropColor then
+    local fill = button._xiusFill
+    local edges = button._xiusEdges
+    if fill then
         if hot then
-            button:SetBackdropColor(0.18, 0.13, 0.05, 0.98)
-            button:SetBackdropBorderColor(1, 0.86, 0.38, 1)
+            fill:SetVertexColor(0.18, 0.13, 0.05, 0.98)
         else
-            button:SetBackdropColor(0.07, 0.05, 0.03, 0.96)
-            button:SetBackdropBorderColor(0.82, 0.66, 0.24, 1)
+            fill:SetVertexColor(0.07, 0.05, 0.03, 0.96)
         end
+    end
+    if edges then
+        local er, eg, eb = hot and 1 or 0.82, hot and 0.86 or 0.66, hot and 0.38 or 0.24
+        edges.top:SetVertexColor(er, eg, eb, 1)
+        edges.bottom:SetVertexColor(er, eg, eb, 1)
+        edges.left:SetVertexColor(er, eg, eb, 1)
+        edges.right:SetVertexColor(er, eg, eb, 1)
     end
     local x, y = 0, 0
     if down then
@@ -419,6 +428,34 @@ local function FrameWidth(frame)
     return math.floor(width + 0.5)
 end
 
+ns.QuestLogCollapse = ns.QuestLogCollapse or {}
+
+function ns.QuestLogCollapse.IsInstanceMapActive(map)
+    if type(_G.XiusMaps_IsInstanceViewActive) == "function" then
+        local ok, active = pcall(_G.XiusMaps_IsInstanceViewActive)
+        if ok and SafeBool(active) then
+            return true
+        end
+    end
+    if map and map.GetMapID and C_Map and C_Map.GetMapInfo then
+        local ok, rawID = pcall(map.GetMapID, map)
+        local id = ok and SafeNumber(rawID, nil) or nil
+        if id then
+            local info = C_Map.GetMapInfo(id)
+            if info and Enum and Enum.UIMapType then
+                local mt = info.mapType
+                if mt == Enum.UIMapType.Dungeon or mt == Enum.UIMapType.Micro then
+                    return true
+                end
+                if mt == Enum.UIMapType.Orphan and C_Map.GetMapGroupID and C_Map.GetMapGroupID(id) ~= nil then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 Place = function(button, map)
     if not button or not map then
         return
@@ -436,6 +473,13 @@ Place = function(button, map)
         return
     end
     button.pending = nil
+    if ns.QuestLogCollapse.IsInstanceMapActive(map) then
+        button:Hide()
+        button.placedOpen = nil
+        button.placedWidth = nil
+        HideStockToggles(map)
+        return
+    end
     if not Supported(map) then
         button:Hide()
         return
@@ -466,6 +510,10 @@ Place = function(button, map)
 end
 
 local function RefreshSoon()
+    local curMap = MapFrame()
+    if curMap and not FrameShown(curMap) then
+        return
+    end
     if refreshQueued then
         return
     end
@@ -473,7 +521,7 @@ local function RefreshSoon()
     if not (C_Timer and C_Timer.After) then
         refreshQueued = false
         local map = MapFrame()
-        if btn and map then
+        if btn and map and FrameShown(map) then
             Place(btn, map)
         end
         return
@@ -481,7 +529,7 @@ local function RefreshSoon()
     C_Timer.After(REFRESH_WAIT, function()
         refreshQueued = false
         local map = MapFrame()
-        if btn and map then
+        if btn and map and FrameShown(map) then
             Place(btn, map)
         end
     end)
@@ -491,6 +539,52 @@ local function SetOpenCVar(on)
     local setCVar = (C_CVar and C_CVar.SetCVar) or SetCVar
     if setCVar then
         pcall(setCVar, "questLogOpen", on and "1" or "0")
+    end
+end
+
+local function SaveCollapsedState(collapsed)
+    local db = QoLDB()
+    if db then
+        db.questLogCollapsed = collapsed and true or false
+    end
+end
+
+local function RestoreSavedCollapseState(map)
+    if not map or InCombat() or not ArrowEnabled() then
+        return
+    end
+    if ns.QuestLogCollapse.IsInstanceMapActive(map) then
+        return
+    end
+    local db = QoLDB()
+    if not db or db.questLogCollapsed == nil then
+        return
+    end
+    local wantOpen = not db.questLogCollapsed
+    local isOpen = LogOpen(map)
+    if isOpen == wantOpen then
+        return
+    end
+    local log = LogFrame(map)
+    if IsMaximized(map) then
+        if log then
+            pcall(log.SetShown, log, wantOpen)
+        end
+        if map.UpdateSpacerFrameAnchoring then
+            pcall(map.UpdateSpacerFrameAnchoring, map)
+        end
+        SetOpenCVar(wantOpen)
+    elseif map.HandleUserActionToggleSidePanel then
+        pcall(map.HandleUserActionToggleSidePanel, map)
+    elseif log then
+        pcall(log.SetShown, log, wantOpen)
+        if map.UpdateSpacerFrameAnchoring then
+            pcall(map.UpdateSpacerFrameAnchoring, map)
+        end
+        SetOpenCVar(wantOpen)
+    end
+    if btn then
+        MarkDirty(btn)
     end
 end
 
@@ -513,9 +607,6 @@ local function Toggle()
     local maximized = IsMaximized(map)
     if maximized then
         local on = not LogOpen(map)
-        if type(OpenMapDB) == "table" and type(OpenMapDB.worldmap) == "table" then
-            OpenMapDB.worldmap.maxQuestLog = on and true or false
-        end
         if log then
             log:SetShown(on)
         end
@@ -523,6 +614,7 @@ local function Toggle()
             pcall(map.UpdateSpacerFrameAnchoring, map)
         end
         SetOpenCVar(on)
+        SaveCollapsedState(not on)
     else
         local ok = false
         if map.HandleUserActionToggleSidePanel then
@@ -535,19 +627,25 @@ local function Toggle()
                 pcall(map.UpdateSpacerFrameAnchoring, map)
             end
             SetOpenCVar(on)
+            SaveCollapsedState(not on)
+        else
+            SaveCollapsedState(not LogOpen(map))
         end
     end
 
     ClickSound()
     if btn then
         MarkDirty(btn)
+        -- Set the arrow now so the click never waits on the refresh timer.
+        ApplyArrow(btn, not LogOpen(map))
+        Place(btn, map)
     end
     RefreshSoon()
 end
 
 local function CreateButton(map)
-    local template = BackdropTemplateMixin and "BackdropTemplate" or nil
-    local ok, button = pcall(CreateFrame, "Button", nil, map, template)
+    -- Plain button + textures (no BackdropTemplate): WorldMapFrame size can be secret.
+    local ok, button = pcall(CreateFrame, "Button", nil, map)
     if not ok or not button then
         return nil
     end
@@ -558,16 +656,26 @@ local function CreateButton(map)
     button:EnableMouse(true)
     button:RegisterForClicks("LeftButtonUp")
 
-    if button.SetBackdrop then
-        button:SetBackdrop({
-            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            tile = true,
-            tileSize = 8,
-            edgeSize = 8,
-            insets = { left = 2, right = 2, top = 2, bottom = 2 },
-        })
+    local fill = button:CreateTexture(nil, "BACKGROUND")
+    fill:SetAllPoints()
+    fill:SetTexture("Interface\\Buttons\\WHITE8X8")
+    fill:SetVertexColor(0.07, 0.05, 0.03, 0.96)
+    button._xiusFill = fill
+    local function edge(a, b, horiz)
+        local line = button:CreateTexture(nil, "BORDER")
+        line:SetTexture("Interface\\Buttons\\WHITE8X8")
+        line:SetPoint(a, button, a, 0, 0)
+        line:SetPoint(b, button, b, 0, 0)
+        if horiz then line:SetHeight(1) else line:SetWidth(1) end
+        line:SetVertexColor(0.82, 0.66, 0.24, 1)
+        return line
     end
+    button._xiusEdges = {
+        top = edge("TOPLEFT", "TOPRIGHT", true),
+        bottom = edge("BOTTOMLEFT", "BOTTOMRIGHT", true),
+        left = edge("TOPLEFT", "BOTTOMLEFT", false),
+        right = edge("TOPRIGHT", "BOTTOMRIGHT", false),
+    }
 
     local icon = button:CreateTexture(nil, "ARTWORK")
     icon:SetSize(22, 22)
@@ -582,7 +690,7 @@ local function CreateButton(map)
         pcall(label.SetFont, label, fontPath, 20, "OUTLINE")
     end
     label:SetTextColor(1, 0.86, 0.35)
-    label:SetText("<")
+    label:SetText(">")
     button.label = label
 
     local highlight = button:CreateTexture(nil, "HIGHLIGHT")
@@ -643,7 +751,17 @@ local function HookMap(map)
         return
     end
     mapHooked = true
-    map:HookScript("OnShow", RefreshSoon)
+    map:HookScript("OnShow", function(self)
+        if not InCombat() then
+            RestoreSavedCollapseState(self)
+            if btn then
+                Place(btn, self)
+            end
+        else
+            combatQueued = true
+        end
+        RefreshSoon()
+    end)
     map:HookScript("OnSizeChanged", RefreshSoon)
 
     local names = {
@@ -653,12 +771,22 @@ local function HookMap(map)
         "Maximize",
         "Minimize",
         "SetDisplayState",
+        "SynchronizeDisplayState",
+        "OnMapChanged",
     }
     local n
     for n = 1, #names do
         local name = names[n]
         if type(map[name]) == "function" then
             hooksecurefunc(map, name, RefreshSoon)
+        end
+    end
+    _G.XiusCore_RefreshQuestCollapser = function()
+        local curMap = MapFrame()
+        if btn and curMap and not InCombat() then
+            Place(btn, curMap)
+        else
+            RefreshSoon()
         end
     end
 end
@@ -670,8 +798,8 @@ local function RestoreStockToggles()
     end
     for i = 1, #stockHidden do
         local frame = stockHidden[i]
-        if frame and frame.Show and not ArrowEnabled() then
-            frame:Show()
+        if frame and not IsSecret(frame) and frame.Show and not ArrowEnabled() then
+            pcall(frame.Show, frame)
         end
     end
 end
@@ -796,7 +924,7 @@ XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
     if IsSecret(name) then
         return
     end
-    if name == "Blizzard_WorldMap" or name == "OpenMap" or name == "XiusCore" then
+    if name == "Blizzard_WorldMap" or name == "XiusMaps" or name == "XiusCore" then
         TrySetup()
     end
 end)
@@ -809,13 +937,15 @@ end)
 
 -- Debounce rapid quest-log / zone bursts through RefreshSoon (REFRESH_WAIT).
 XiusUI:RegisterEvent("QUEST_LOG_UPDATE", function()
-    if ArrowEnabled() then
+    local map = MapFrame()
+    if ArrowEnabled() and map and FrameShown(map) then
         RefreshSoon()
     end
 end)
 
 XiusUI:RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
-    if ArrowEnabled() then
+    local map = MapFrame()
+    if ArrowEnabled() and map and FrameShown(map) then
         RefreshSoon()
     end
 end)

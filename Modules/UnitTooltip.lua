@@ -52,6 +52,8 @@ local DEFAULTS = {
     showGuildRank   = false,
     ownGuildColor   = { r = 0.25, g = 0.90, b = 0.55 }, -- green/cyan for guildmates
     otherGuildColor = { r = 0.55, g = 0.80, b = 1.00 }, -- soft light blue for other guilds
+    wordWrapLongLines = true,
+    maxTooltipWidth = 340,
 }
 
 local RANK_COLOR_HEX        = "c4c9d4"
@@ -206,6 +208,18 @@ function UT:GetDB()
     if type(db.otherGuildColor) ~= "table" or type(db.otherGuildColor.r) ~= "number" then
         db.otherGuildColor = CopyColor(DEFAULTS.otherGuildColor, DEFAULTS.otherGuildColor)
     end
+    if db.wordWrapLongLines == nil then
+        db.wordWrapLongLines = DEFAULTS.wordWrapLongLines
+    end
+    local width = tonumber(db.maxTooltipWidth)
+    if not width then
+        width = DEFAULTS.maxTooltipWidth
+    elseif width < 260 then
+        width = 260
+    elseif width > 500 then
+        width = 500
+    end
+    db.maxTooltipWidth = width
     return db
 end
 
@@ -216,6 +230,8 @@ function UT:ResetDefaults()
         showGuildRank   = DEFAULTS.showGuildRank,
         ownGuildColor   = CopyColor(DEFAULTS.ownGuildColor, DEFAULTS.ownGuildColor),
         otherGuildColor = CopyColor(DEFAULTS.otherGuildColor, DEFAULTS.otherGuildColor),
+        wordWrapLongLines = DEFAULTS.wordWrapLongLines,
+        maxTooltipWidth = DEFAULTS.maxTooltipWidth,
     }
     self:Apply()
 end
@@ -270,6 +286,20 @@ end
 local function GetNormalizedUnitFullName(unit)
     if not unit then
         return nil
+    end
+    -- Prefer GetUnitName when it yields a WoW Forever "First Surname" full name so
+    -- unit hovers and guild roster entries share identical cache keys.
+    if GetUnitName then
+        local ok, rawFull = pcall(GetUnitName, unit, true)
+        if ok then
+            local clean = SafeString(rawFull)
+            if clean and find(clean, " ", 1, true) then
+                local full = NormalizeFullName(clean)
+                if full then
+                    return full
+                end
+            end
+        end
     end
     if UnitFullName then
         local ok, rawName, rawRealm = pcall(UnitFullName, unit)
@@ -445,8 +475,23 @@ local function IsSameGuildAsPlayer(guildName, unitGuildRealm)
     return playerGuildRealm == unitGuildRealm
 end
 
+-- Secret names (instances / Midnight unit privacy) make the tooltip width secret.
+-- Adding, shifting, or re-showing lines from addon code would then resize it
+-- under XiusCore taint and break Blizzard's Backdrop.lua size math.
+local function TooltipIsSecret(tooltip)
+    if XiusCore and XiusCore.TooltipHasSecrets then
+        return XiusCore:TooltipHasSecrets(tooltip)
+    end
+    if not tooltip or not tooltip.GetWidth then
+        return true
+    end
+    local okW, w = pcall(tooltip.GetWidth, tooltip)
+    local okH, h = pcall(tooltip.GetHeight, tooltip)
+    return not okW or not okH or IsSecret(w) or IsSecret(h)
+end
+
 local function InsertGuildLine(tooltip, text, r, g, b)
-    if UT:InCombat() then
+    if UT:InCombat() or TooltipIsSecret(tooltip) then
         return
     end
     local okNum, rawNumLines = pcall(tooltip.NumLines, tooltip)
@@ -457,7 +502,9 @@ local function InsertGuildLine(tooltip, text, r, g, b)
 
     if numLines == 1 then
         tooltip:AddLine(text, r, g, b)
-        tooltip:Show()
+        if not TooltipIsSecret(tooltip) then
+            tooltip:Show()
+        end
         return
     end
 
@@ -493,13 +540,17 @@ local function InsertGuildLine(tooltip, text, r, g, b)
 
         if srcLeft and dstLeft then
             local okText, lText = pcall(srcLeft.GetText, srcLeft)
+            if not okText or IsSecret(lText) then
+                return
+            end
             local okCol, lr, lg, lb, la = pcall(srcLeft.GetTextColor, srcLeft)
-            local safeLeft = okText and SafeString(lText) or nil
+            local safeLeft = SafeString(lText)
             pcall(dstLeft.SetText, dstLeft, safeLeft or "")
             if okCol and not IsSecret(lr) and not IsSecret(lg) and not IsSecret(lb) and not IsSecret(la) then
                 pcall(dstLeft.SetTextColor, dstLeft, SafeNumber(lr, 1), SafeNumber(lg, 1), SafeNumber(lb, 1), SafeNumber(la, 1))
             end
-            if srcLeft:IsShown() then
+            local okShown, isLeftShown = pcall(srcLeft.IsShown, srcLeft)
+            if okShown and SafeBool(isLeftShown) then
                 dstLeft:Show()
             else
                 dstLeft:Hide()
@@ -507,7 +558,8 @@ local function InsertGuildLine(tooltip, text, r, g, b)
         end
 
         if dstRight then
-            if srcRight and srcRight:IsShown() then
+            local okRShown, isRightShown = srcRight and pcall(srcRight.IsShown, srcRight)
+            if srcRight and okRShown and SafeBool(isRightShown) then
                 local okText, rText = pcall(srcRight.GetText, srcRight)
                 local okCol, rr, rg, rb, ra = pcall(srcRight.GetTextColor, srcRight)
                 local safeRight = okText and SafeString(rText) or nil
@@ -536,7 +588,9 @@ local function InsertGuildLine(tooltip, text, r, g, b)
         right2:Hide()
     end
 
-    tooltip:Show()
+    if not TooltipIsSecret(tooltip) then
+        tooltip:Show()
+    end
 end
 
 local function ApplyGuildLineToTooltip(tooltip, db, guildName, guildRankName, guildRealm)
@@ -544,7 +598,13 @@ local function ApplyGuildLineToTooltip(tooltip, db, guildName, guildRankName, gu
         return
     end
 
-    local tipName = tooltip.GetName and SafeString(tooltip:GetName()) or "GameTooltip"
+    local tipName = "GameTooltip"
+    if tooltip.GetName then
+        local okTipName, rawTipName = pcall(tooltip.GetName, tooltip)
+        if okTipName then
+            tipName = SafeString(rawTipName) or "GameTooltip"
+        end
+    end
     local line2 = _G[tipName .. "TextLeft2"]
     if line2 and line2.GetText then
         local okLine2, rawLine2 = pcall(line2.GetText, line2)
@@ -682,6 +742,11 @@ ProcessInspectQueue = function()
         return
     end
 
+    if UT:InCombat() then
+        ScheduleInspectProcess(2.0)
+        return
+    end
+
     if IsInspectUIOpen() then
         ScheduleInspectProcess(1.0)
         return
@@ -760,7 +825,7 @@ local function RefreshGameTooltipIfMatching(inspectGUID, fullName, guildName, gu
         return
     end
     local db = UT:GetDB()
-    if not db.showPlayerGuild then
+    if not db.showPlayerGuild or TooltipIsSecret(gameTooltip) then
         return
     end
     local tipUnit = GetTooltipUnit(gameTooltip)
@@ -832,7 +897,7 @@ local function OnUnitTooltipPostCall(tooltip, data)
     end
 
     local db = UT:GetDB()
-    if not db.showPlayerGuild then
+    if not db.showPlayerGuild or TooltipIsSecret(tooltip) then
         return
     end
 
@@ -879,6 +944,162 @@ local function OnUnitTooltipPostCall(tooltip, data)
 end
 
 --------------------------------------------------------------------------------
+-- Word-wrap long single-column tooltip lines (quest text, objectives, etc.)
+-- Never SetBackdrop / BackdropTemplate on GameTooltip. Never feed secret widths
+-- into Blizzard layout. Geometry reads are always guarded with IsSecret first.
+--------------------------------------------------------------------------------
+
+function UT:ReadableNumber(value)
+    if IsSecret(value) then
+        return nil
+    end
+    if type(value) ~= "number" then
+        return nil
+    end
+    return value
+end
+
+function UT:ReadableText(fontString)
+    if not fontString or not fontString.GetText then
+        return nil
+    end
+    local ok, text = pcall(fontString.GetText, fontString)
+    if not ok or IsSecret(text) or type(text) ~= "string" then
+        return nil
+    end
+    return text
+end
+
+function UT:ReadableStringWidth(fontString)
+    if not fontString or not fontString.GetStringWidth then
+        return nil
+    end
+    local ok, width = pcall(fontString.GetStringWidth, fontString)
+    if not ok then
+        return nil
+    end
+    return self:ReadableNumber(width)
+end
+
+function UT:LineIsShown(fontString)
+    if not fontString or not fontString.IsShown then
+        return false
+    end
+    local ok, shown = pcall(fontString.IsShown, fontString)
+    if not ok or IsSecret(shown) then
+        return false
+    end
+    return shown and true or false
+end
+
+function UT:TooltipLinePrefix(tooltip)
+    if not tooltip then
+        return nil
+    end
+    if tooltip == GameTooltip then
+        return "GameTooltipText"
+    end
+    if tooltip.GetName then
+        local ok, name = pcall(tooltip.GetName, tooltip)
+        name = ok and not IsSecret(name) and type(name) == "string" and name or nil
+        if name then
+            return name .. "Text"
+        end
+    end
+end
+
+function UT:ResetWrappedLines(tooltip)
+    tooltip = tooltip or GameTooltip
+    local touched = self.wrappedSet
+    if type(touched) == "table" and next(touched) ~= nil then
+        for left in pairs(touched) do
+            if left and left.SetWidth then
+                pcall(left.SetWidth, left, 0)
+            end
+        end
+        wipe(touched)
+        return
+    end
+    local prefix = self:TooltipLinePrefix(tooltip)
+    if not prefix then
+        return
+    end
+    for i = 1, 40 do
+        local left = _G[prefix .. "Left" .. i]
+        if left and left.SetWidth then
+            pcall(left.SetWidth, left, 0)
+        end
+    end
+end
+
+function UT:WrapTooltipLines(tooltip)
+    tooltip = tooltip or GameTooltip
+    if self._wrapping or not tooltip then
+        return
+    end
+    local db = self:GetDB()
+    if db.wordWrapLongLines == false then
+        return
+    end
+    local maxWidth = tonumber(db.maxTooltipWidth) or DEFAULTS.maxTooltipWidth
+    if maxWidth < 260 then
+        maxWidth = 260
+    elseif maxWidth > 500 then
+        maxWidth = 500
+    end
+    local prefix = self:TooltipLinePrefix(tooltip)
+    if not prefix then
+        return
+    end
+    local lineCount
+    if tooltip.NumLines then
+        local ok, n = pcall(tooltip.NumLines, tooltip)
+        lineCount = ok and self:ReadableNumber(n) or nil
+    end
+    if not lineCount or lineCount < 1 then
+        return
+    end
+    if not self.wrappedSet then
+        self.wrappedSet = {}
+    end
+    local touched = self.wrappedSet
+    local wrappedNow = 0
+    self._wrapping = true
+    for i = 1, lineCount do
+        local left = _G[prefix .. "Left" .. i]
+        local right = _G[prefix .. "Right" .. i]
+        if left and self:LineIsShown(left) then
+            local text = self:ReadableText(left)
+            local width = self:ReadableStringWidth(left)
+            local rightText = self:ReadableText(right)
+            local rightBusy = self:LineIsShown(right) and rightText and rightText ~= ""
+            if text and text ~= "" and width and width > maxWidth and not rightBusy then
+                if left.SetWordWrap then
+                    pcall(left.SetWordWrap, left, true)
+                end
+                if left.SetNonSpaceWrap then
+                    pcall(left.SetNonSpaceWrap, left, false)
+                end
+                if left.SetWidth then
+                    pcall(left.SetWidth, left, maxWidth)
+                    touched[left] = true
+                    wrappedNow = wrappedNow + 1
+                end
+            end
+        end
+    end
+    -- Never GameTooltip:SetWidth / SetBackdrop. Only refresh when geometry is non-secret.
+    if wrappedNow > 0 and tooltip.Show and not TooltipIsSecret(tooltip) then
+        pcall(tooltip.Show, tooltip)
+    end
+    self._wrapping = false
+end
+
+function UT:OnTooltipCleared(tooltip)
+    self:ResetWrappedLines(tooltip)
+end
+
+--------------------------------------------------------------------------------
 -- Hook Registration, Events & Module Registration
 --------------------------------------------------------------------------------
 
@@ -895,11 +1116,59 @@ local function EnsureTooltipHook()
     end
 end
 
+function UT:EnsureWrapHooks()
+    if self.wrapHooksInstalled or type(hooksecurefunc) ~= "function" then
+        return
+    end
+    if not GameTooltip then
+        return
+    end
+    self.wrapHooksInstalled = true
+    pcall(hooksecurefunc, GameTooltip, "Show", function(tooltip)
+        UT:WrapTooltipLines(tooltip)
+    end)
+    if GameTooltip.HookScript then
+        pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipCleared", function(tooltip)
+            UT:OnTooltipCleared(tooltip)
+        end)
+        pcall(GameTooltip.HookScript, GameTooltip, "OnHide", function(tooltip)
+            UT:OnTooltipCleared(tooltip)
+        end)
+    end
+    -- Modern 16001 TooltipDataProcessor post-call wraps after Blizzard fills lines.
+    if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall then
+        local function AfterFill(tooltip)
+            UT:WrapTooltipLines(tooltip)
+        end
+        if TooltipDataProcessor.AllTypes ~= nil then
+            pcall(TooltipDataProcessor.AddTooltipPostCall, TooltipDataProcessor.AllTypes, AfterFill)
+        else
+            local types = Enum and Enum.TooltipDataType
+            if type(types) == "table" then
+                local keys = { "Unit", "Item", "Spell", "UnitAura", "Quest", "Achievement", "Currency", "Mount", "PetAction", "Toy", "Object" }
+                for i = 1, #keys do
+                    local enumValue = types[keys[i]]
+                    if enumValue ~= nil then
+                        pcall(TooltipDataProcessor.AddTooltipPostCall, enumValue, AfterFill)
+                    end
+                end
+            else
+                pcall(TooltipDataProcessor.AddTooltipPostCall, nil, AfterFill)
+            end
+        end
+    end
+end
+
 function UT:Apply()
     EnsureTooltipHook()
+    self:EnsureWrapHooks()
+    if self:GetDB().wordWrapLongLines == false then
+        self:ResetWrappedLines(GameTooltip)
+    end
 end
 
 EnsureTooltipHook()
+UT:EnsureWrapHooks()
 
 if XiusUI and XiusUI.RegisterEvent then
     XiusUI:RegisterEvent("PLAYER_LOGIN", function()

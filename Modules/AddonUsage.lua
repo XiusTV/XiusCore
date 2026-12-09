@@ -21,11 +21,11 @@ ns.Usage.goldR = 1
 ns.Usage.goldG = 209 / 255
 ns.Usage.goldB = 0
 ns.Usage.columns = {
-    { key = "name", text = "AddOn Name", width = 0.32, align = "LEFT" },
-    { key = "memory", text = "Memory (MB)", width = 0.16, align = "RIGHT" },
-    { key = "ram", text = "% RAM", width = 0.12, align = "RIGHT" },
-    { key = "avg", text = "Avg CPU", width = 0.22, align = "RIGHT" },
-    { key = "peak", text = "Peak CPU", width = 0.18, align = "RIGHT" },
+    { key = "name", text = "AddOn / Module", width = 0.30, align = "LEFT" },
+    { key = "memory", text = "Memory (KB)", width = 0.18, align = "RIGHT" },
+    { key = "delta", text = "Delta (KB/s)", width = 0.17, align = "RIGHT" },
+    { key = "avg", text = "CPU (ms)", width = 0.21, align = "RIGHT" },
+    { key = "ram", text = "% RAM", width = 0.14, align = "RIGHT" },
 }
 
 function ns.Usage:Lib()
@@ -213,9 +213,34 @@ function ns.Usage:ReadAddon(index)
     return name, self:Plain(title), kb
 end
 
+function ns.Usage:FormatKB(kb)
+    kb = tonumber(kb) or 0
+    if kb >= 1000 then
+        local whole = math.floor(kb + 0.5)
+        local s = tostring(whole)
+        local rev = string.reverse(s):gsub("(%d%d%d)", "%1,"):gsub(",$", "")
+        return string.reverse(rev) .. " KB"
+    end
+    return string.format("%.1f KB", kb)
+end
+
+function ns.Usage:FormatDelta(rate)
+    if rate == nil then
+        return "0.0 KB/s"
+    end
+    if math.abs(rate) < 0.05 then
+        return "0.0 KB/s"
+    end
+    if rate > 0 then
+        return string.format("+%.1f KB/s", rate)
+    end
+    return string.format("%.1f KB/s", rate)
+end
+
 function ns.Usage:ReadCPU(row, index, profiler, metrics, scriptOn, prevCPU, prevT, now)
     row.avg = 0
     row.peak = 0
+    row.cpuTotal = nil
     row.session = nil
     if profiler and metrics then
         local recent = self:Metric(row.name, metrics.RecentAverageTime)
@@ -246,12 +271,13 @@ function ns.Usage:ReadCPU(row, index, profiler, metrics, scriptOn, prevCPU, prev
             peak = rate
             self.peakRate[row.name] = peak
         end
-        row.avg = rate or 0
+        row.cpuTotal = used
+        row.avg = used
         row.peak = peak or 0
-        if rate then
-            row.avgText = string.format("%.2f ms/s", rate)
+        if rate and rate > 0.005 then
+            row.avgText = string.format("%.1f ms (%.2f/s)", used, rate)
         else
-            row.avgText = "—"
+            row.avgText = string.format("%.1f ms", used)
         end
         if peak then
             row.peakText = string.format("%.2f ms/s", peak)
@@ -260,7 +286,7 @@ function ns.Usage:ReadCPU(row, index, profiler, metrics, scriptOn, prevCPU, prev
         end
         return
     end
-    row.avgText = "—"
+    row.avgText = "Off"
     row.peakText = "—"
 end
 
@@ -331,6 +357,11 @@ function ns.Usage:Collect()
         now = GetTime()
     end
     local prevT = self.prevTime
+    local prevKB = self.prevKB
+    if not prevKB then
+        prevKB = {}
+        self.prevKB = prevKB
+    end
     local prevCPU = self.prevCPU
     if scriptOn then
         if not prevCPU then
@@ -341,7 +372,10 @@ function ns.Usage:Collect()
             self.peakRate = {}
         end
     end
+    local dt = (prevT and now and now > prevT) and (now - prevT) or nil
     local total = 0
+    local xiusTotalKB = 0
+    local xiusDelta = 0
     local count = 0
     local n = addons.GetNumAddOns() or 0
     for i = 1, n do
@@ -353,19 +387,32 @@ function ns.Usage:Collect()
                 local row = self:Slot(count)
                 row.name = name
                 row.sortName = string.lower(name)
+                row.isXius = string.sub(row.sortName, 1, 4) == "xius"
                 row.title = title or ""
                 row.kb = kb or 0
-                row.memory = row.kb / 1024
+                row.memory = row.kb
+                local lastKB = prevKB[name]
+                if dt and lastKB ~= nil then
+                    row.delta = (row.kb - lastKB) / dt
+                else
+                    row.delta = 0
+                end
+                prevKB[name] = row.kb
+                row.deltaText = self:FormatDelta(row.delta)
                 total = total + row.kb
+                if row.isXius then
+                    xiusTotalKB = xiusTotalKB + row.kb
+                    xiusDelta = xiusDelta + (row.delta or 0)
+                end
                 self:ReadCPU(row, i, profiler, metrics, scriptOn, prevCPU, prevT, now)
             end
         end
     end
     self.count = count
     self.totalKB = total
-    if scriptOn then
-        self.prevTime = now
-    end
+    self.xiusTotalKB = xiusTotalKB
+    self.xiusDelta = xiusDelta
+    self.prevTime = now
     local slots = self.slots
     for i = 1, count do
         local row = slots[i]
@@ -374,7 +421,7 @@ function ns.Usage:Collect()
         else
             row.ram = 0
         end
-        row.memoryText = string.format("%.2f", row.memory or 0)
+        row.memoryText = self:FormatKB(row.kb or 0)
         row.ramText = string.format("%.1f%%", row.ram or 0)
     end
     self:ReadTotals(profiler, metrics, scriptOn)
@@ -519,10 +566,44 @@ function ns.Usage:RefreshNow()
 end
 
 function ns.Usage:RunGC()
+    local beforeKB = self.totalKB or 0
     if collectgarbage then
         pcall(collectgarbage, "collect")
     end
+    self.prevTime = nil
     self:Sample()
+    local afterKB = self.totalKB or 0
+    local freed = beforeKB - afterKB
+    if freed > 0 then
+        self.gcNote = string.format("GC freed %s", self:FormatKB(freed))
+    else
+        self.gcNote = "GC complete"
+    end
+    self:PaintSummary()
+end
+
+function ns.Usage:ToggleSortMode()
+    if self.sortKey == "name" then
+        self.sortKey = "memory"
+        self.sortDesc = true
+    else
+        self.sortKey = "name"
+        self.sortDesc = false
+    end
+    self:SyncSortButton()
+    self:Paint(true)
+end
+
+function ns.Usage:SyncSortButton()
+    local button = self.sortButton
+    if not button then
+        return
+    end
+    if self.sortKey == "name" then
+        button:SetText("Sort: Name")
+    else
+        button:SetText("Sort: Memory")
+    end
 end
 
 function ns.Usage:Solid(tex, r, g, b, a)
@@ -602,7 +683,8 @@ function ns.Usage:SearchBox(parent)
         frame:ClearFocus()
     end
     local function onChanged(frame)
-        local text = string.lower(frame:GetText() or "")
+        local raw = frame.GetText and frame:GetText()
+        local text = string.lower((XiusCore and XiusCore.SafeString and XiusCore:SafeString(raw, "")) or (type(raw) == "string" and raw or ""))
         if text == ns.Usage.search then
             return
         end
@@ -638,7 +720,7 @@ function ns.Usage:Check(parent, label, onClick)
     check.label = text
     local width = 0
     if text.GetStringWidth then
-        width = text:GetStringWidth() or 0
+        width = XiusCore:SafeDimension(text:GetStringWidth(), 0) or 0
     end
     if width < 8 then
         width = string.len(label or "") * 6
@@ -669,16 +751,15 @@ function ns.Usage:PaintSummary()
     if not fs then
         return
     end
-    local mem = (self.totalKB or 0) / 1024
+    local xiusKB = self.xiusTotalKB or 0
+    local xiusDelta = self:FormatDelta(self.xiusDelta or 0)
+    local totalKB = self.totalKB or 0
     local cpu = self.cpuText or "—"
-    local loaded = self.count or 0
-    local text = string.format("Total memory %.1f MB    Total CPU %s    Loaded %d", mem, cpu, loaded)
-    local shown = self.view and #self.view or loaded
-    if self.search ~= "" or self.xiusOnly then
-        text = text .. string.format("    Showing %d", shown)
-    end
+    local text = string.format("|cffFFD100Xius Suite|r %s (%s)    Total %s    CPU %s", self:FormatKB(xiusKB), xiusDelta, self:FormatKB(totalKB), cpu)
     if self.paused then
         text = text .. "    Paused"
+    elseif self.gcNote then
+        text = text .. "    |cff66e07a" .. self.gcNote .. "|r"
     elseif self.cpuLabel and self.cpuLabel ~= "" then
         text = text .. "    " .. self.cpuLabel
     end
@@ -687,6 +768,7 @@ function ns.Usage:PaintSummary()
     end
     fs:SetText(text)
     self:SyncPauseButton()
+    self:SyncSortButton()
 end
 
 function ns.Usage:HeaderText(col)
@@ -729,19 +811,20 @@ function ns.Usage:PlaceHeaders()
     if not header or not buttons or not cols then
         return
     end
-    local width = header:GetWidth()
+    local width = XiusUI:SafeWidth(header, 480)
     if not width or width < 40 then
         width = 480
     end
     local x = 4
     local usable = width - 8
+    local headerH = XiusUI:SafeHeight(header, 20) or 20
     for i = 1, #cols do
         local col = cols[i]
         local button = buttons[i]
         local colW = usable * col.width
         button:ClearAllPoints()
         button:SetPoint("TOPLEFT", header, "TOPLEFT", x, 0)
-        button:SetSize(colW, header:GetHeight() or 20)
+        button:SetSize(colW, headerH)
         if button.label then
             button.label:SetWidth(colW - 4)
         end
@@ -755,7 +838,7 @@ function ns.Usage:PlaceColumns(owner, fonts)
     if not owner or not fonts or not cols then
         return
     end
-    local width = owner:GetWidth()
+    local width = XiusUI:SafeWidth(owner, 480)
     if not width or width < 40 then
         width = 480
     end
@@ -786,7 +869,7 @@ function ns.Usage:SyncContentWidth()
     if not scroll or not content then
         return
     end
-    local width = scroll:GetWidth()
+    local width = XiusUI:SafeWidth(scroll, 480)
     if not width or width < 40 then
         width = 480
     end
@@ -859,15 +942,16 @@ function ns.Usage:ShowTip(button)
     if data.title and data.title ~= "" and data.title ~= data.name then
         GameTooltip:AddLine(data.title, 1, 1, 1, true)
     end
-    GameTooltip:AddLine(string.format("Memory: %.2f MB", data.memory or 0), 0.9, 0.9, 0.9)
+    GameTooltip:AddLine(string.format("Memory: %s (%.2f MB)", self:FormatKB(data.kb or 0), (data.kb or 0) / 1024), 0.9, 0.9, 0.9)
+    GameTooltip:AddLine("Delta: " .. (data.deltaText or "0.0 KB/s"), 0.9, 0.9, 0.9)
     GameTooltip:AddLine(string.format("Share of addon RAM: %.1f%%", data.ram or 0), 0.9, 0.9, 0.9)
     if data.session then
         GameTooltip:AddLine(string.format("Session average: %.2f ms", data.session), 0.9, 0.9, 0.9)
     end
     if data.avgText then
-        GameTooltip:AddLine("Average: " .. data.avgText, 0.9, 0.9, 0.9)
+        GameTooltip:AddLine("CPU: " .. data.avgText, 0.9, 0.9, 0.9)
     end
-    if data.peakText then
+    if data.peakText and data.peakText ~= "—" then
         GameTooltip:AddLine("Peak: " .. data.peakText, 0.9, 0.9, 0.9)
     end
     GameTooltip:Show()
@@ -917,14 +1001,23 @@ function ns.Usage:Paint(resetScroll)
         else
             row.fonts[1]:SetTextColor(0.93, 0.93, 0.95)
         end
-        row.fonts[2]:SetText(data.memoryText or "0.00")
+        row.fonts[2]:SetText(data.memoryText or "0.0 KB")
         row.fonts[2]:SetTextColor(0.93, 0.93, 0.95)
-        row.fonts[3]:SetText(data.ramText or "0.0%")
-        row.fonts[3]:SetTextColor(0.93, 0.93, 0.95)
-        row.fonts[4]:SetText(data.avgText or "—")
+        row.fonts[3]:SetText(data.deltaText or "0.0 KB/s")
+        local d = data.delta or 0
+        if d > 25 then
+            row.fonts[3]:SetTextColor(0.95, 0.36, 0.36)
+        elseif d > 2 then
+            row.fonts[3]:SetTextColor(self.goldR, self.goldG, self.goldB)
+        elseif d < -0.5 then
+            row.fonts[3]:SetTextColor(0.42, 0.88, 0.52)
+        else
+            row.fonts[3]:SetTextColor(0.75, 0.77, 0.82)
+        end
+        row.fonts[4]:SetText(data.avgText or "Off")
         row.fonts[4]:SetTextColor(0.93, 0.93, 0.95)
-        row.fonts[5]:SetText(data.peakText or "—")
-        row.fonts[5]:SetTextColor(0.93, 0.93, 0.95)
+        row.fonts[5]:SetText(data.ramText or "0.0%")
+        row.fonts[5]:SetTextColor(0.82, 0.84, 0.88)
         self:PlaceColumns(row, row.fonts)
         row:Show()
     end
@@ -952,6 +1045,7 @@ function ns.Usage:ToggleSort(key)
         self.sortKey = key
         self.sortDesc = key ~= "name"
     end
+    self:SyncSortButton()
     self:Paint(true)
 end
 
@@ -964,7 +1058,7 @@ function ns.Usage:Fit()
     local scroll = lib and lib.scroll
     local host = self.host
     if host and scroll then
-        local height = scroll:GetHeight() or 0
+        local height = XiusUI:SafeHeight(scroll, 0) or 0
         if height < 80 then
             height = 400
             if not self.fitWait and C_Timer and C_Timer.After then
@@ -976,7 +1070,7 @@ function ns.Usage:Fit()
                     end
                     local owner = ns.Usage:Lib()
                     local outer = owner and owner.scroll
-                    local ready = outer and outer:GetHeight() or 0
+                    local ready = XiusUI:SafeHeight(outer, 0) or 0
                     if ready >= 80 then
                         ns.Usage:Fit()
                     end
@@ -1046,27 +1140,28 @@ function ns.Usage:Build(host)
     self.xiusCheck = xius
     self:Tip(xius, "Show only addons whose folder name starts with Xius.")
 
-    local pause = self:Button(bar, "Pause", 70)
-    pause:SetPoint("LEFT", xius.label, "RIGHT", 14, 0)
+    local pause = self:Button(bar, "Pause", 62)
+    pause:SetPoint("LEFT", xius.label, "RIGHT", 10, 0)
     pause:SetScript("OnClick", function()
         ns.Usage:ToggleLive()
     end)
     self.pauseButton = pause
-    self:Tip(pause, "Pause or resume the 1.5 second refresh. The last list stays on screen while paused.")
+    self:Tip(pause, "Pause or resume the 1.5 second live refresh.")
 
-    local refresh = self:Button(bar, "Refresh", 78)
-    refresh:SetPoint("LEFT", pause, "RIGHT", 6, 0)
-    refresh:SetScript("OnClick", function()
-        ns.Usage:RefreshNow()
+    local sortBtn = self:Button(bar, "Sort: Memory", 96)
+    sortBtn:SetPoint("LEFT", pause, "RIGHT", 5, 0)
+    sortBtn:SetScript("OnClick", function()
+        ns.Usage:ToggleSortMode()
     end)
-    self:Tip(refresh, "Read memory and CPU right now.")
+    self.sortButton = sortBtn
+    self:Tip(sortBtn, "Toggle sorting between Memory (KB, highest first) and AddOn Name (A-Z).")
 
-    local gc = self:Button(bar, "Run GC", 72)
-    gc:SetPoint("LEFT", refresh, "RIGHT", 6, 0)
+    local gc = self:Button(bar, "Collect Garbage", 108)
+    gc:SetPoint("LEFT", sortBtn, "RIGHT", 5, 0)
     gc:SetScript("OnClick", function()
         ns.Usage:RunGC()
     end)
-    self:Tip(gc, "Run Lua garbage collection, then refresh the list.")
+    self:Tip(gc, "Run Lua garbage collection and immediately refresh memory & delta readings.")
 
     local menu = self:Check(bar, "Game Menu tooltip: Top 15", function(on)
         ns.Usage:SetMenuTop15(on)
@@ -1076,11 +1171,16 @@ function ns.Usage:Build(host)
     self.menuCheck = menu
     self:Tip(menu, "The Game Menu button tooltip lists 15 addons instead of 3. This does not start the usage poll.")
 
-    local template
-    if BackdropTemplateMixin then
-        template = "BackdropTemplate"
-    end
-    local chrome = CreateFrame("Frame", nil, host, template)
+    local refresh = self:Button(bar, "Refresh", 72)
+    refresh:SetPoint("LEFT", menu.label, "RIGHT", 14, 0)
+    refresh:SetScript("OnClick", function()
+        ns.Usage:RefreshNow()
+    end)
+    self:Tip(refresh, "Read memory, delta KB/s, and CPU right now.")
+
+    -- Plain frame + texture chrome only. Opposing anchors + BackdropTemplate
+    -- inherit parent size and can trip Backdrop.lua:226 under secret widths.
+    local chrome = CreateFrame("Frame", nil, host)
     chrome:SetPoint("TOPLEFT", host, "TOPLEFT", 4, -82)
     chrome:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -4, 0)
     self.chrome = chrome
@@ -1161,10 +1261,21 @@ function ns.Usage:Build(host)
 end
 
 function ns.Usage:StyleChrome(frame)
-    local lib = self:Lib()
-    if lib and lib.ApplyDarkBackdrop then
-        lib:ApplyDarkBackdrop(frame, true)
+    if not frame then
+        return
     end
+    -- Texture fill + edges only (never SetBackdrop on opposing-anchored panels).
+    if XiusUI and XiusUI.Media and XiusUI.Media.Paint then
+        XiusUI.Media:Paint(frame)
+        return
+    end
+    if not frame._xiusUsageBg then
+        local bg = frame:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+        frame._xiusUsageBg = bg
+    end
+    frame._xiusUsageBg:SetVertexColor(0.06, 0.06, 0.08, 0.94)
 end
 
 function ns.Usage:WatchScroll()
@@ -1373,6 +1484,10 @@ function ns.Usage:ExtendMenuTooltip()
         return
     end
     if not GameTooltip or not GameTooltip.IsShown or not GameTooltip:IsShown() then
+        return
+    end
+    -- Never append to (and re-show) a Blizzard tip whose size is secret.
+    if XiusCore and XiusCore.TooltipHasSecrets and XiusCore:TooltipHasSecrets(GameTooltip) then
         return
     end
     self:AppendMenuCPU()

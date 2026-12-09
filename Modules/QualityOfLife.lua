@@ -187,11 +187,16 @@ Data.defaults = {
     durability = true,
     questLogCollapse = true,
     saveChatHistory = true,
+    chatCopyButton = true,
+    chatHistoryArrows = true,
+    questLinkCopy = true,
     fasterLoot = false,
     autoSellJunk = false,
     autoRepair = false,
     trainAllButton = true,
     hideBlizzardPartyRaid = false,
+    pvpAfkWarning = true,
+    pvpAfkSound = false,
 }
 
 State.groupFramesPending = false
@@ -226,7 +231,7 @@ function H.DB()
         return db
     end
     if not db._migratedFromXPRep then
-        local src = _G.ForeverBarTrackerDB
+        local src = _G.XiusXPRepTrackerDB
         if type(src) ~= "table" and type(XiusUIDB) == "table" and type(XiusUIDB.xprep) == "table" then
             src = XiusUIDB.xprep
         end
@@ -496,6 +501,25 @@ function H.TryProgressQuest()
     pcall(CompleteQuest)
 end
 
+function H.FreeNormalBagSlots()
+    if not (C_Container and C_Container.GetContainerNumFreeSlots) then
+        return nil
+    end
+    local free = 0
+    local lastBag = (H.BagSlotCount and H.BagSlotCount()) or 4
+    for bag = 0, lastBag do
+        local ok, n, bagType = pcall(C_Container.GetContainerNumFreeSlots, bag)
+        if ok then
+            local count = H.PlainNumber(n)
+            local kind = H.PlainNumber(bagType) or 0
+            if count and kind == 0 then
+                free = free + count
+            end
+        end
+    end
+    return free
+end
+
 function H.TryCompleteQuest()
     if not H.On("autoQuest") or H.ShiftDown() or H.ShopBlocked() or not GetQuestReward then
         return
@@ -511,6 +535,19 @@ function H.TryCompleteQuest()
     if choices > 1 then
         return
     end
+    local fixedRewards = 0
+    if GetNumQuestRewards then
+        local okR, rCount = pcall(GetNumQuestRewards)
+        fixedRewards = okR and tonumber(rCount) or 0
+    end
+    local neededSlots = fixedRewards + (choices == 1 and 1 or 0)
+    if neededSlots > 0 then
+        local freeSlots = H.FreeNormalBagSlots()
+        if freeSlots ~= nil and freeSlots < neededSlots then
+            H.Note("Bags are full — free a slot to turn in this quest.")
+            return
+        end
+    end
     if choices == 1 then
         pcall(GetQuestReward, 1)
     else
@@ -518,11 +555,24 @@ function H.TryCompleteQuest()
     end
 end
 
-function H.SelectModernQuest(kind, info)
-    if not (C_GossipInfo and info) then
+function H.IsSafeFrame(frame)
+    if H.Hidden(frame) or type(frame) ~= "table" then
         return false
     end
-    local id = info.questID or info.questId
+    if type(frame.IsForbidden) == "function" then
+        local ok, forb = pcall(frame.IsForbidden, frame)
+        if not ok or H.Hidden(forb) or forb then
+            return false
+        end
+    end
+    return true
+end
+
+function H.SelectModernQuest(kind, info)
+    if not C_GossipInfo or H.Hidden(info) or type(info) ~= "table" then
+        return false
+    end
+    local id = H.PlainNumber(info.questID or info.questId)
     if kind == "available" and C_GossipInfo.SelectAvailableQuest then
         if id then
             return pcall(C_GossipInfo.SelectAvailableQuest, id)
@@ -546,9 +596,9 @@ function H.TryGossip()
         local okO, options = pcall(C_GossipInfo.GetOptions)
         local okA, available = pcall(C_GossipInfo.GetAvailableQuests)
         local okC, active = pcall(C_GossipInfo.GetActiveQuests)
-        options = (okO and type(options) == "table") and options or {}
-        available = (okA and type(available) == "table") and available or {}
-        active = (okC and type(active) == "table") and active or {}
+        options = (okO and not H.Hidden(options) and type(options) == "table") and options or {}
+        available = (okA and not H.Hidden(available) and type(available) == "table") and available or {}
+        active = (okC and not H.Hidden(active) and type(active) == "table") and active or {}
         if #options > 0 then
             return
         end
@@ -556,32 +606,15 @@ function H.TryGossip()
             return
         end
         if #active == 1 then
-            H.SelectModernQuest("active", active[1])
+            local q = active[1]
+            if not H.Hidden(q) and type(q) == "table" and not H.Hidden(q.isComplete) and q.isComplete == false then
+                return
+            end
+            H.SelectModernQuest("active", q)
         else
             H.SelectModernQuest("available", available[1])
         end
         return
-    end
-    local options, available, active = 0, 0, 0
-    if GetNumGossipOptions then
-        local ok, count = pcall(GetNumGossipOptions)
-        options = ok and tonumber(count) or 0
-    end
-    if GetNumGossipAvailableQuests then
-        local ok, count = pcall(GetNumGossipAvailableQuests)
-        available = ok and tonumber(count) or 0
-    end
-    if GetNumGossipActiveQuests then
-        local ok, count = pcall(GetNumGossipActiveQuests)
-        active = ok and tonumber(count) or 0
-    end
-    if options > 0 or (available + active) ~= 1 then
-        return
-    end
-    if active == 1 and SelectGossipActiveQuest then
-        pcall(SelectGossipActiveQuest, 1)
-    elseif available == 1 and SelectGossipAvailableQuest then
-        pcall(SelectGossipAvailableQuest, 1)
     end
 end
 
@@ -803,22 +836,24 @@ function H.HexColor(r, g, b)
 end
 
 function H.QuestLevel(questID, index)
+    if questID and XiusCore and XiusCore.UseService then
+        local qc = XiusCore:UseService("QuestCache")
+        local cached = qc and qc.GetByID and qc:GetByID(questID)
+        if cached and cached.level and cached.level > 0 then
+            return cached.level
+        end
+    end
     if questID and C_QuestLog and C_QuestLog.GetQuestDifficultyLevel then
         local ok, level = pcall(C_QuestLog.GetQuestDifficultyLevel, questID)
-        if ok and tonumber(level) and tonumber(level) > 0 then
-            return tonumber(level)
+        level = ok and H.PlainNumber(level) or nil
+        if level and level > 0 then
+            return level
         end
     end
     if index and C_QuestLog and C_QuestLog.GetInfo then
         local ok, info = pcall(C_QuestLog.GetInfo, index)
-        if ok and type(info) == "table" and not info.isHeader then
-            return tonumber(info.level or info.difficultyLevel)
-        end
-    end
-    if index and GetQuestLogTitle then
-        local ok, _, level, _, isHeader = pcall(GetQuestLogTitle, index)
-        if ok and not isHeader then
-            return tonumber(level)
+        if ok and not H.Hidden(info) and type(info) == "table" and not H.Hidden(info.isHeader) and not info.isHeader then
+            return H.PlainNumber(info.level or info.difficultyLevel)
         end
     end
 end
@@ -894,9 +929,16 @@ function H.NameHealth(frame, unit)
     if not frame then
         return nil
     end
-    local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
+    if frame.UnitFrame then
+        frame = frame.UnitFrame
+    end
+    local content = frame.TargetFrameContent or frame.PlayerFrameContent
+    local main = content and (content.TargetFrameContentMain or content.PlayerFrameContentMain)
     if main and main.HealthBar then
         return main.HealthBar
+    end
+    if main and main.HealthBarArea and main.HealthBarArea.HealthBar then
+        return main.HealthBarArea.HealthBar
     end
     if main and main.HealthBarsContainer and main.HealthBarsContainer.HealthBar then
         return main.HealthBarsContainer.HealthBar
@@ -922,7 +964,11 @@ function H.NameFont(frame, unit)
     if not frame then
         return nil
     end
-    local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
+    if frame.UnitFrame then
+        frame = frame.UnitFrame
+    end
+    local content = frame.TargetFrameContent or frame.PlayerFrameContent
+    local main = content and (content.TargetFrameContentMain or content.PlayerFrameContentMain)
     if main and main.Name then
         return main.Name
     end
@@ -943,54 +989,241 @@ function H.NameFont(frame, unit)
     end
 end
 
-function H.StockNamePlate(frame, unit)
-    if unit == "target" and _G.TargetFrameNameBackground then
-        return _G.TargetFrameNameBackground
+function H.PushNameRegion(into, region)
+    if not region or not region.SetAlpha then
+        return
     end
-    if unit == "focus" and _G.FocusFrameNameBackground then
-        return _G.FocusFrameNameBackground
+    for i = 1, #into do
+        if into[i] == region then
+            return
+        end
     end
-    if frame and frame.NameBackground then
-        return frame.NameBackground
+    into[#into + 1] = region
+end
+
+function H.CollectStockNameBgs(frame, unit, into)
+    wipe(into)
+    if unit == "target" then
+        H.PushNameRegion(into, _G.TargetFrameNameBackground)
+    elseif unit == "focus" then
+        H.PushNameRegion(into, _G.FocusFrameNameBackground)
+    elseif unit == "player" then
+        H.PushNameRegion(into, _G.PlayerFrameNameBackground)
+    end
+    if not frame then
+        return
+    end
+    local unitFrame = frame.UnitFrame or frame
+    H.PushNameRegion(into, unitFrame.ReputationColor)
+    H.PushNameRegion(into, unitFrame.NameBackground)
+    local content = unitFrame.TargetFrameContent or unitFrame.PlayerFrameContent
+    local main = content and (content.TargetFrameContentMain or content.PlayerFrameContentMain)
+    if main then
+        H.PushNameRegion(into, main.ReputationColor)
+        H.PushNameRegion(into, main.NameBackground)
+        local nested = main.HealthBarsContainer
+        if nested then
+            H.PushNameRegion(into, nested.NameBackground)
+            H.PushNameRegion(into, nested.ReputationColor)
+        end
+    end
+    local bars = unitFrame.HealthBarsContainer
+    if bars then
+        H.PushNameRegion(into, bars.NameBackground)
+        H.PushNameRegion(into, bars.ReputationColor)
     end
 end
 
 function H.DimStockNamePlate(frame, unit, hidden)
-    local stock = H.StockNamePlate(frame, unit)
-    if not stock or not stock.SetAlpha then
+    local into = State.stockNameList
+    if not into then
+        into = {}
+        State.stockNameList = into
+    end
+    H.CollectStockNameBgs(frame, unit, into)
+    if not State.stockHidden then
+        State.stockHidden = {}
+    end
+    for i = 1, #into do
+        local region = into[i]
+        if hidden then
+            State.stockHidden[region] = true
+            pcall(region.SetAlpha, region, 0)
+            if region.Hide then
+                pcall(region.Hide, region)
+            end
+        elseif State.stockHidden[region] then
+            State.stockHidden[region] = nil
+            pcall(region.SetAlpha, region, 1)
+            if region.Show then
+                pcall(region.Show, region)
+            end
+        end
+    end
+end
+
+function H.MakeNameTexture(frame, subLayer)
+    if not frame or not frame.CreateTexture then
+        return nil
+    end
+    local tex
+    local ok = pcall(function()
+        tex = frame:CreateTexture(nil, "ARTWORK", nil, subLayer)
+    end)
+    if not ok or not tex then
+        tex = frame:CreateTexture(nil, "ARTWORK")
+    end
+    if tex and tex.SetDrawLayer then
+        pcall(tex.SetDrawLayer, tex, "ARTWORK", subLayer)
+    end
+    if tex and tex.SetBlendMode then
+        pcall(tex.SetBlendMode, tex, "BLEND")
+    end
+    -- Snap to the pixel grid so the top edge cannot land between pixels.
+    if tex and tex.SetSnapToPixelGrid then
+        pcall(tex.SetSnapToPixelGrid, tex, true)
+    end
+    if tex and tex.SetTexelSnappingBias then
+        pcall(tex.SetTexelSnappingBias, tex, 0)
+    end
+    H.FlushNameTex(tex)
+    return tex
+end
+
+function H.FlushNameTex(tex)
+    if not tex or not tex.SetTexCoord then
         return
     end
-    pcall(stock.SetAlpha, stock, hidden and 0 or 1)
+    -- Full texel. WHITE8X8 has no atlas padding, so 0,1 covers the solid white pixel.
+    pcall(tex.SetTexCoord, tex, 0, 1, 0, 1)
 end
 
 function H.EnsureNamePlate(frame, unit)
-    local bg = State.namePlates[unit]
-    if not bg and frame and frame.CreateTexture then
-        bg = frame:CreateTexture(nil, "ARTWORK")
-        State.namePlates[unit] = bg
+    local plate = State.namePlates[unit]
+    if plate and plate.GetObjectType then
+        plate = { gradient = plate }
+        State.namePlates[unit] = plate
     end
-    if bg and bg.SetDrawLayer then
-        bg:SetDrawLayer("ARTWORK", 1)
+    if not plate then
+        plate = {}
+        State.namePlates[unit] = plate
     end
-    return bg
+    local unitFrame = frame and (frame.UnitFrame or frame)
+    local content = unitFrame and (unitFrame.TargetFrameContent or unitFrame.PlayerFrameContent)
+    local main = content and (content.TargetFrameContentMain or content.PlayerFrameContentMain)
+    local parent = (main and main.CreateTexture and main) or unitFrame
+    if parent and parent.CreateTexture then
+        if not plate.back then
+            plate.back = H.MakeNameTexture(parent, 1)
+        end
+        if not plate.gradient then
+            plate.gradient = H.MakeNameTexture(parent, 2)
+        end
+    end
+    return plate
 end
 
-function H.AnchorNamePlate(bg, health, fontString, unit)
+function H.AnchorOneNamePlate(bg, health, fontString, unit)
+    if not bg then
+        return
+    end
     bg:ClearAllPoints()
+    H.FlushNameTex(bg)
     -- Two literal anchors. Frame width and height are secret while tab-targeting,
     -- so this never reads or compares GetStringHeight, GetWidth, GetHeight, GetLeft, or GetRight.
+    -- Top is 14px above the health bar (the old 12px box, plus 2px) so the color
+    -- sits under the unit-frame border with no hairline at the top.
+    local top = 14
     if health then
-        bg:SetPoint("BOTTOMLEFT", health, "TOPLEFT", 0, 0)
-        bg:SetPoint("TOPRIGHT", health, "TOPRIGHT", 0, 12)
+        bg:SetPoint("TOPLEFT", health, "TOPLEFT", 0, top)
+        bg:SetPoint("BOTTOMRIGHT", health, "TOPRIGHT", 0, 0)
         return
     end
     local width = 119
     if unit == "player" then
         width = 118
     end
-    bg:SetSize(width, 12)
+    bg:SetSize(width, top)
     if fontString then
         bg:SetPoint("BOTTOM", fontString, "BOTTOM", 0, 0)
+    end
+end
+
+function H.AnchorNamePlate(plate, health, fontString, unit)
+    if not plate or plate.GetObjectType then
+        return
+    end
+    H.AnchorOneNamePlate(plate.back, health, fontString, unit)
+    H.AnchorOneNamePlate(plate.gradient, health, fontString, unit)
+end
+
+function H.HideNamePlate(plate)
+    if not plate then
+        return
+    end
+    if plate.Hide then
+        plate:Hide()
+        return
+    end
+    if plate.back then
+        plate.back:Hide()
+    end
+    if plate.gradient then
+        plate.gradient:Hide()
+    end
+end
+
+function H.ClassToken(unit)
+    if unit == "player" then
+        local spec = H.Spec()
+        local snap = spec and spec.Get and spec:Get()
+        local snapClass = snap and H.PlainString(snap.class)
+        if snapClass then
+            return string.upper(snapClass)
+        end
+    end
+    if type(UnitClass) ~= "function" then
+        return nil
+    end
+    local ok, _, classToken = pcall(UnitClass, unit)
+    if not ok then
+        return nil
+    end
+    if issecretvalue then
+        local secretOk, secret = pcall(issecretvalue, classToken)
+        if not secretOk or secret then
+            return nil
+        end
+    end
+    if H.Hidden(classToken) then
+        return nil
+    end
+    local token = H.PlainString(classToken)
+    if token then
+        return string.upper(token)
+    end
+end
+
+function H.ClassColor(classToken)
+    if not classToken then
+        return nil
+    end
+    local colors = _G.CUSTOM_CLASS_COLORS or _G.RAID_CLASS_COLORS
+    if type(colors) ~= "table" then
+        return nil
+    end
+    local color = colors[classToken]
+    if type(color) == "table" and not H.Hidden(color.r) and not H.Hidden(color.g) and not H.Hidden(color.b) then
+        return color.r, color.g, color.b
+    end
+    if type(colors.GetClassColor) == "function" then
+        local ok, red, green, blue = pcall(colors.GetClassColor, colors, classToken)
+        if ok and type(red) == "number" and type(green) == "number" and type(blue) == "number" then
+            return red, green, blue
+        end
+        if ok and type(red) == "table" and not H.Hidden(red.r) and not H.Hidden(red.g) and not H.Hidden(red.b) then
+            return red.r, red.g, red.b
+        end
     end
 end
 
@@ -1003,22 +1236,9 @@ function H.NamePlateColor(unit)
         end
     end
     if isPlayer then
-        local class
-        if unit == "player" then
-            local spec = H.Spec()
-            local snap = spec and spec.Get and spec:Get()
-            class = snap and snap.class
-        end
-        if not class and UnitClass then
-            local ok, _, classFile = pcall(UnitClass, unit)
-            if ok then
-                class = classFile
-            end
-        end
-        class = H.PlainString(class)
-        local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-        if color and not H.Hidden(color.r) and not H.Hidden(color.g) and not H.Hidden(color.b) then
-            return color.r, color.g, color.b
+        local red, green, blue = H.ClassColor(H.ClassToken(unit))
+        if red then
+            return red, green, blue
         end
     end
     local reaction
@@ -1037,21 +1257,68 @@ function H.NamePlateColor(unit)
     return 0.74, 0.10, 0.13
 end
 
-function H.ApplyNameGradient(bg, r, g, b)
+function H.PaintSolid(tex, r, g, b, a)
+    if not tex then
+        return
+    end
+    if tex.SetBlendMode then
+        pcall(tex.SetBlendMode, tex, "BLEND")
+    end
+    if tex.SetColorTexture then
+        tex:SetColorTexture(r, g, b, a)
+    else
+        tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+        tex:SetVertexColor(r, g, b, a)
+    end
+    if tex.SetBlendMode then
+        pcall(tex.SetBlendMode, tex, "BLEND")
+    end
+end
+
+function H.ApplyNameGradient(plate, r, g, b)
+    local back = plate and plate.back
+    local bg = plate and (plate.gradient or plate)
+    if plate and plate.GetObjectType then
+        bg = plate
+        back = nil
+    end
+    H.PaintSolid(back, 0.08, 0.08, 0.10, 0.92)
+    H.FlushNameTex(back)
+    if back then
+        back:Show()
+    end
+    if not bg then
+        return
+    end
     bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+    H.FlushNameTex(bg)
+    if bg.SetBlendMode then
+        pcall(bg.SetBlendMode, bg, "BLEND")
+    end
     if bg.SetGradient and CreateColor then
-        local ok = pcall(bg.SetGradient, bg, "VERTICAL",
-            CreateColor(r * 0.28, g * 0.28, b * 0.28, 0.88),
-            CreateColor(r * 0.72, g * 0.72, b * 0.72, 0.92))
+        local c1 = State.gradC1
+        local c2 = State.gradC2
+        if not c1 then
+            c1 = CreateColor(1, 1, 1, 1)
+            c2 = CreateColor(1, 1, 1, 1)
+            State.gradC1, State.gradC2 = c1, c2
+        end
+        c1:SetRGBA(r * 0.45, g * 0.45, b * 0.45, 1)
+        c2:SetRGBA(r, g, b, 1)
+        local ok = pcall(bg.SetGradient, bg, "HORIZONTAL", c1, c2)
         if ok then
+            -- SetGradient can leave a transparent texel at the top. Pin coords again.
+            H.FlushNameTex(bg)
+            if bg.SetBlendMode then
+                pcall(bg.SetBlendMode, bg, "BLEND")
+            end
+            bg:Show()
             return
         end
     end
-    if bg.SetColorTexture then
-        bg:SetColorTexture(r * 0.5, g * 0.5, b * 0.5, 0.9)
-    else
-        bg:SetVertexColor(r * 0.5, g * 0.5, b * 0.5, 0.9)
-    end
+    H.PaintSolid(bg, r, g, b, 1)
+    H.FlushNameTex(bg)
+    bg:Show()
 end
 
 function H.RememberNameText(fontString)
@@ -1125,13 +1392,456 @@ function H.UnitIsShown(unit)
     return ok and not H.Hidden(exists) and exists and true or false
 end
 
+function H.HasStockNameBg(frame, unit)
+    local into = State.stockNameList
+    if not into then
+        into = {}
+        State.stockNameList = into
+    end
+    H.CollectStockNameBgs(frame, unit, into)
+    return #into > 0
+end
+
+function H.IsShapedNameBg(frame, region)
+    if not frame or not region then
+        return false
+    end
+    local unitFrame = frame.UnitFrame or frame
+    if unitFrame.ReputationColor == region then
+        return true
+    end
+    local content = unitFrame.TargetFrameContent or unitFrame.PlayerFrameContent
+    local main = content and (content.TargetFrameContentMain or content.PlayerFrameContentMain)
+    if main and main.ReputationColor == region then
+        return true
+    end
+    local nested = main and main.HealthBarsContainer
+    if nested and nested.ReputationColor == region then
+        return true
+    end
+    local bars = unitFrame.HealthBarsContainer
+    return bars and bars.ReputationColor == region or false
+end
+
+function H.RememberStockColor(region)
+    if not region or not region.GetVertexColor then
+        return
+    end
+    if not State.stockColor then
+        State.stockColor = {}
+    end
+    if State.stockColor[region] then
+        return
+    end
+    local ok, red, green, blue, alpha = pcall(region.GetVertexColor, region)
+    if not ok or H.Hidden(red) or H.Hidden(green) or H.Hidden(blue) then
+        return
+    end
+    local row = { r = red, g = green, b = blue, a = 1, desat = false }
+    if not H.Hidden(alpha) and type(alpha) == "number" then
+        row.a = alpha
+    end
+    if region.IsDesaturated then
+        local desatOk, desat = pcall(region.IsDesaturated, region)
+        if desatOk and not H.Hidden(desat) then
+            row.desat = desat and true or false
+        end
+    end
+    State.stockColor[region] = row
+end
+
+function H.NameBgInUse(region)
+    if not region then
+        return false
+    end
+    if State.stockHidden and State.stockHidden[region] then
+        return true
+    end
+    if region.IsShown then
+        local ok, shown = pcall(region.IsShown, region)
+        if ok and not H.Hidden(shown) then
+            return shown and true or false
+        end
+    end
+    return true
+end
+
+function H.TintOneNameBg(region, red, green, blue)
+    if not region or not region.SetVertexColor or red == nil or not H.NameBgInUse(region) then
+        return
+    end
+    H.RememberStockColor(region)
+    pcall(region.SetAlpha, region, 1)
+    if region.Show then
+        pcall(region.Show, region)
+    end
+    if region.SetBlendMode then
+        pcall(region.SetBlendMode, region, "BLEND")
+    end
+    -- The atlas is white. Desaturate so a leftover reaction tint cannot muddy the class color.
+    if region.SetDesaturated then
+        pcall(region.SetDesaturated, region, true)
+    end
+    -- Muted class color. SetGradient replaces vertex color, so the same 0.72 tint is baked
+    -- into both ends, with a slightly deeper shade on the right.
+    local muted = 0.72
+    local fade = 0.58
+    pcall(region.SetVertexColor, region, red * muted, green * muted, blue * muted, 1)
+    if region.SetGradient and CreateColor then
+        local c1 = State.gradC1
+        local c2 = State.gradC2
+        if not c1 then
+            c1 = CreateColor(1, 1, 1, 1)
+            c2 = CreateColor(1, 1, 1, 1)
+            State.gradC1, State.gradC2 = c1, c2
+        end
+        c1:SetRGBA(red * muted, green * muted, blue * muted, 1)
+        c2:SetRGBA(red * fade, green * fade, blue * fade, 1)
+        pcall(region.SetGradient, region, "HORIZONTAL", c1, c2)
+    end
+end
+
+function H.RestoreOneNameBg(region)
+    if not region then
+        return
+    end
+    local row = State.stockColor and State.stockColor[region]
+    if region.SetDesaturated then
+        pcall(region.SetDesaturated, region, row and row.desat or false)
+    end
+    if row and region.SetVertexColor then
+        pcall(region.SetVertexColor, region, row.r, row.g, row.b, row.a or 1)
+    end
+    pcall(region.SetAlpha, region, 1)
+    if region.Show then
+        pcall(region.Show, region)
+    end
+end
+
+function H.TintStockName(frame, unit, red, green, blue)
+    local into = State.stockNameList
+    if not into then
+        into = {}
+        State.stockNameList = into
+    end
+    H.CollectStockNameBgs(frame, unit, into)
+    if not State.stockTinted then
+        State.stockTinted = {}
+    end
+    local use = into
+    for i = 1, #into do
+        if H.IsShapedNameBg(frame, into[i]) then
+            if not State.shapedNameList then
+                State.shapedNameList = {}
+            end
+            use = State.shapedNameList
+            wipe(use)
+            break
+        end
+    end
+    if use ~= into then
+        for i = 1, #into do
+            if H.IsShapedNameBg(frame, into[i]) then
+                use[#use + 1] = into[i]
+            end
+        end
+    end
+    local coloring = red ~= nil
+    for i = 1, #use do
+        if coloring then
+            H.TintOneNameBg(use[i], red, green, blue)
+        else
+            H.RestoreOneNameBg(use[i])
+        end
+    end
+    if coloring and use ~= into then
+        if not State.stockHidden then
+            State.stockHidden = {}
+        end
+        for i = 1, #into do
+            local region = into[i]
+            if not H.IsShapedNameBg(frame, region) then
+                -- A plain name texture would stick out past the round frame and the portrait.
+                State.stockHidden[region] = true
+                pcall(region.SetAlpha, region, 0)
+                if region.Hide then
+                    pcall(region.Hide, region)
+                end
+            end
+        end
+    end
+    -- Drop the class tint on every native name texture we may have colored earlier.
+    if not coloring then
+        for i = 1, #into do
+            H.RestoreOneNameBg(into[i])
+        end
+    end
+    State.stockTinted[unit] = coloring or nil
+end
+
+function H.PlayerMain()
+    local frame = _G.PlayerFrame
+    local content = frame and frame.PlayerFrameContent
+    return content and content.PlayerFrameContentMain
+end
+
+function H.TargetMaskRegion()
+    local frame = _G.TargetFrame
+    local content = frame and frame.TargetFrameContent
+    local main = content and content.TargetFrameContentMain
+    if main and main.ReputationColor then
+        return main.ReputationColor
+    end
+    frame = _G.FocusFrame
+    content = frame and frame.TargetFrameContent
+    main = content and content.TargetFrameContentMain
+    return main and main.ReputationColor
+end
+
+-- PlayerFrame name fill sits on BACKGROUND/1 under PlayerFrameTexture (BORDER/ARTWORK)
+-- and under PlayerName, so the gold border frames all four edges of the name box.
+function H.PlayerNameLayer()
+    return "BACKGROUND", 1
+end
+
+-- Same texture TargetFrameNameBackground uses. Prefer a live GetTexture() reading
+-- (accepting either a file path string or a modern numeric FileDataID).
+function H.PlayerNameTexturePath()
+    local fallback = "Interface\\TargetingFrame\\UI-TargetingFrame-LevelBackground"
+    local stock = _G.TargetFrameNameBackground
+    if stock and stock.GetTexture then
+        local ok, texPath = pcall(stock.GetTexture, stock)
+        if ok and not H.Hidden(texPath) then
+            local strPath = H.PlainString(texPath)
+            if strPath then
+                return strPath
+            end
+            local numID = H.PlainNumber(texPath)
+            if numID and numID > 0 then
+                return numID
+            end
+        end
+    end
+    return fallback
+end
+
+-- Match TargetFrameNameBackground's vertex alpha (Blizzard's standard 0.5 shading).
+function H.PlayerNameAlpha()
+    local alpha = 0.5
+    local stock = _G.TargetFrameNameBackground
+    if stock and stock.GetVertexColor then
+        local ok, _, _, _, a = pcall(stock.GetVertexColor, stock)
+        a = ok and H.PlainNumber(a) or nil
+        if a and a > 0 and a < 1 then
+            return a
+        end
+    end
+    if stock and stock.GetAlpha then
+        local ok, a = pcall(stock.GetAlpha, stock)
+        a = ok and H.PlainNumber(a) or nil
+        if a and a > 0 and a < 1 then
+            return a
+        end
+    end
+    return alpha
+end
+
+function H.EnsurePlayerNameBg()
+    local parent = _G.PlayerFrame
+    if not parent or not parent.CreateTexture then
+        return nil
+    end
+    local tex = State.playerNameBg
+    -- Recreate if an earlier version was parented somewhere else or on the wrong layer.
+    if tex then
+        local sameParent = tex.GetParent and tex:GetParent() == parent
+        local layerOk = false
+        if sameParent and tex.GetDrawLayer then
+            local ok, layer, sub = pcall(tex.GetDrawLayer, tex)
+            layer = ok and H.PlainString(layer) or nil
+            sub = ok and H.PlainNumber(sub) or nil
+            layerOk = layer == "BACKGROUND" and sub == 1
+        end
+        if sameParent and layerOk then
+            return tex
+        end
+        if tex.Hide then
+            pcall(tex.Hide, tex)
+        end
+        if tex.SetParent then
+            pcall(tex.SetParent, tex, nil)
+        end
+        State.playerNameBg = nil
+        tex = nil
+    end
+    local layer, sub = H.PlayerNameLayer()
+    local ok = pcall(function()
+        tex = parent:CreateTexture(nil, layer, nil, sub)
+    end)
+    if not ok or not tex then
+        tex = parent:CreateTexture(nil, "BACKGROUND")
+    end
+    if tex.SetDrawLayer then
+        pcall(tex.SetDrawLayer, tex, layer, sub)
+    end
+    if tex.SetBlendMode then
+        pcall(tex.SetBlendMode, tex, "BLEND")
+    end
+    if tex.SetSnapToPixelGrid then
+        pcall(tex.SetSnapToPixelGrid, tex, true)
+    end
+    if tex.SetTexelSnappingBias then
+        pcall(tex.SetTexelSnappingBias, tex, 0)
+    end
+    State.playerNameBg = tex
+    return tex
+end
+
+function H.AnchorPlayerNameBg(tex)
+    if not tex then
+        return
+    end
+    local layer, sub = H.PlayerNameLayer()
+    if tex.SetDrawLayer then
+        pcall(tex.SetDrawLayer, tex, layer, sub)
+    end
+    tex:ClearAllPoints()
+    -- Exact TargetFrameNameBackground-style inner box above PlayerFrameHealthBar:
+    -- bottom sits 2px above the health bar; top sits 19px above it (17px tall),
+    -- so the fill stays strictly under the gold border of PlayerFrameTexture.
+    local health = (_G.PlayerFrameHealthBar and H.FrameShown(_G.PlayerFrameHealthBar) and _G.PlayerFrameHealthBar)
+        or H.NameHealth(_G.PlayerFrame, "player")
+        or _G.PlayerFrameHealthBar
+    if health then
+        tex:SetPoint("BOTTOMLEFT", health, "TOPLEFT", 0, 2)
+        tex:SetPoint("TOPRIGHT", health, "TOPRIGHT", 0, 19)
+        return
+    end
+    local fontString = _G.PlayerName
+    if fontString then
+        tex:SetPoint("BOTTOMLEFT", fontString, "BOTTOMLEFT", -2, -2)
+        tex:SetPoint("TOPRIGHT", fontString, "TOPRIGHT", 2, 2)
+    end
+end
+
+function H.HidePlayerNameBg()
+    if State.playerNameBg then
+        State.playerNameBg:Hide()
+    end
+end
+
+function H.PaintPlayerNameBg(red, green, blue)
+    if red == nil then
+        H.HidePlayerNameBg()
+        return
+    end
+    local tex = H.EnsurePlayerNameBg()
+    if not tex then
+        return
+    end
+    -- Same LevelBackground texture and 0.5 alpha shading as TargetFrameNameBackground.
+    if tex.SetTexture then
+        tex:SetTexture(H.PlayerNameTexturePath())
+    end
+    H.FlushNameTex(tex)
+    if tex.SetDesaturated then
+        pcall(tex.SetDesaturated, tex, false)
+    end
+    if tex.SetBlendMode then
+        pcall(tex.SetBlendMode, tex, "BLEND")
+    end
+    H.AnchorPlayerNameBg(tex)
+    local alpha = H.PlayerNameAlpha()
+    pcall(tex.SetVertexColor, tex, red, green, blue, alpha)
+    pcall(tex.SetAlpha, tex, 1)
+    tex:Show()
+    if not State.stockTinted then
+        State.stockTinted = {}
+    end
+    State.stockTinted.player = true
+end
+
+function H.NameplateFrame(unit)
+    if not unit or not C_NamePlate or type(C_NamePlate.GetNamePlateForUnit) ~= "function" then
+        return nil
+    end
+    local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+    if not ok or not H.IsSafeFrame(plate) then
+        return nil
+    end
+    local uf = plate.UnitFrame
+    return H.IsSafeFrame(uf) and uf or plate
+end
+
+function H.PaintActiveNameplates()
+    if not C_NamePlate or type(C_NamePlate.GetNamePlates) ~= "function" then
+        return
+    end
+    local ok, plates = pcall(C_NamePlate.GetNamePlates)
+    if not ok or H.Hidden(plates) or type(plates) ~= "table" then
+        return
+    end
+    for i = 1, #plates do
+        local plate = plates[i]
+        if H.IsSafeFrame(plate) then
+            local uf = plate.UnitFrame
+            local unitFrame = H.IsSafeFrame(uf) and uf or plate
+            local unit = H.PlainString(unitFrame.unit or unitFrame.namePlateUnitToken)
+            if unit then
+                H.PaintName(unitFrame, unit)
+            end
+        end
+    end
+end
+
+function H.QueueNameRepaint()
+    if State.nameRepaintQueued or not (C_Timer and C_Timer.After) then
+        return
+    end
+    State.nameRepaintQueued = true
+    C_Timer.After(0, function()
+        State.nameRepaintQueued = false
+        H.PaintName(_G.PlayerFrame, "player")
+        H.PaintName(_G.TargetFrame, "target")
+        H.PaintName(_G.FocusFrame, "focus")
+        H.PaintActiveNameplates()
+    end)
+end
+
+function H.RepaintUnitFrame(frame)
+    if not H.IsSafeFrame(frame) then
+        return
+    end
+    local uf = frame.UnitFrame
+    local unitFrame = H.IsSafeFrame(uf) and uf or frame
+    local unit = H.PlainString(unitFrame.unit or frame.unit or unitFrame.namePlateUnitToken)
+    if unitFrame == _G.PlayerFrame or frame == _G.PlayerFrame or unit == "player" then
+        H.PaintName(_G.PlayerFrame or unitFrame, "player")
+    elseif unitFrame == _G.TargetFrame or frame == _G.TargetFrame or unit == "target" then
+        H.PaintName(_G.TargetFrame or unitFrame, "target")
+    elseif unitFrame == _G.FocusFrame or frame == _G.FocusFrame or unit == "focus" then
+        H.PaintName(_G.FocusFrame or unitFrame, "focus")
+    elseif unit and find(unit, "nameplate", 1, true) == 1 then
+        H.PaintName(unitFrame, unit)
+    else
+        return
+    end
+    H.QueueNameRepaint()
+end
+
 function H.PaintName(frame, unit)
     if not frame then
         return
     end
+    local watched = unit == "player" or unit == "target" or unit == "focus"
+    local plateUnit = type(unit) == "string" and find(unit, "nameplate", 1, true) == 1
+    if not watched and not plateUnit then
+        return
+    end
     local featureOn = H.On("classNameBg")
     local existingBg = State.namePlates and State.namePlates[unit]
-    if not featureOn and not existingBg then
+    local tinted = State.stockTinted and State.stockTinted[unit]
+    if not featureOn and not existingBg and not tinted then
         return
     end
     if H.InFight() then
@@ -1146,25 +1856,30 @@ function H.PaintName(frame, unit)
         return
     end
     local fontString = H.NameFont(frame, unit)
-    local health = H.NameHealth(frame, unit)
-    local enabled = featureOn and H.UnitIsShown(unit) and fontString and health
+    local enabled = featureOn and H.UnitIsShown(unit)
+    if enabled and plateUnit and not watched then
+        enabled = H.HasStockNameBg(frame, unit)
+    end
+    -- The square overlay sits on top of the round frame. Never show it.
+    H.HideNamePlate(existingBg)
     if not enabled then
-        if existingBg then
-            existingBg:Hide()
+        if unit == "player" then
+            H.HidePlayerNameBg()
         end
+        H.TintStockName(frame, unit, nil)
         H.DimStockNamePlate(frame, unit, false)
         H.RestoreNameText(fontString)
         return
     end
-    local bg = H.EnsureNamePlate(frame, unit)
-    if not bg then
-        return
-    end
-    H.AnchorNamePlate(bg, health, fontString, unit)
-    H.DimStockNamePlate(frame, unit, true)
     local red, green, blue = H.NamePlateColor(unit)
-    H.ApplyNameGradient(bg, red, green, blue)
-    bg:Show()
+    if unit == "player" then
+        -- Hide any stock LevelBackground / dark name fill, then paint a solid class-color bar.
+        H.DimStockNamePlate(frame, unit, true)
+        H.PaintPlayerNameBg(red, green, blue)
+    else
+        -- Color Blizzard's own name texture. Its alpha already matches the frame and the portrait.
+        H.TintStockName(frame, unit, red, green, blue)
+    end
     H.StyleNameText(fontString)
 end
 
@@ -1577,8 +2292,14 @@ function H.ApplyPresentation()
         return
     end
     State.presentationPending = false
-    if UIErrorsFrame and H.On("hideErrors") then
-        pcall(UIErrorsFrame.Hide, UIErrorsFrame)
+    if UIErrorsFrame then
+        if H.On("hideErrors") then
+            State.errorsHiddenByUs = true
+            pcall(UIErrorsFrame.Hide, UIErrorsFrame)
+        elseif State.errorsHiddenByUs then
+            State.errorsHiddenByUs = false
+            pcall(UIErrorsFrame.Show, UIErrorsFrame)
+        end
     end
     if TalkingHeadFrame and H.On("hideTalkingHead") then
         pcall(TalkingHeadFrame.Hide, TalkingHeadFrame)
@@ -1590,6 +2311,7 @@ function H.ApplyPresentation()
     H.PaintName(_G.PlayerFrame, "player")
     H.PaintName(_G.TargetFrame, "target")
     H.PaintName(_G.FocusFrame, "focus")
+    H.PaintActiveNameplates()
     if State.nameNeedBlizzard then
         State.nameNeedBlizzard = false
         H.RefreshBlizzardNames()
@@ -1700,7 +2422,7 @@ function QOL:Print(msg)
     if not msg or H.Hidden(msg) or not DEFAULT_CHAT_FRAME or not DEFAULT_CHAT_FRAME.AddMessage then
         return
     end
-    DEFAULT_CHAT_FRAME:AddMessage("|cffE5A93CXius QoL:|r " .. msg)
+    DEFAULT_CHAT_FRAME:AddMessage("|cffFFD100[Xius Core]|r " .. msg)
 end
 
 function H.ChatArgSecret(...)
@@ -1710,6 +2432,1037 @@ function H.ChatArgSecret(...)
         end
     end
     return false
+end
+
+-- ---------------------------------------------------------------------------
+-- Chat tools: copy button (top right of each chat window) and Up/Down history.
+-- Everything lives on H / State / Data so no new file-scope locals are needed.
+-- ---------------------------------------------------------------------------
+Data.CHAT_BG = { 17 / 255, 19 / 255, 24 / 255 }
+Data.CHAT_GOLD = { 1, 0.82, 0 }
+Data.CHAT_MAX_SENT = 50
+State.chatCopyButtons = {}
+State.chatBoxHooked = {}
+State.chatArrowOwned = {}
+State.chatSnap = {}
+State.chatSent = {}
+State.chatBrowse = nil
+State.chatHooksInstalled = false
+
+function H.ChatWindowCount()
+    local total = tonumber(_G.NUM_CHAT_WINDOWS) or 10
+    if total < 10 then
+        total = 10
+    end
+    return total
+end
+
+-- Returns the string only when it is a plain, readable Lua string.
+function H.SafeLine(line)
+    if issecretvalue then
+        local ok, secret = pcall(issecretvalue, line)
+        if not ok or secret then
+            return nil, true
+        end
+    end
+    local ok, kind = pcall(type, line)
+    if not ok or kind ~= "string" then
+        return nil, false
+    end
+    return line, false
+end
+
+function H.StripChatEscapes(text)
+    text = gsub(text, "|cn[^:|]+:", "")
+    text = gsub(text, "|c%x%x%x%x%x%x%x%x", "")
+    text = gsub(text, "|r", "")
+    text = gsub(text, "|H[^|]*|h(.-)|h", "%1")
+    text = gsub(text, "|T.-|t", "")
+    text = gsub(text, "|A.-|a", "")
+    text = gsub(text, "|K.-|k", "?")
+    text = gsub(text, "|n", "\n")
+    text = gsub(text, "||", "|")
+    return text
+end
+
+-- Reads every readable line from a chat frame. Secret lines are skipped and counted.
+function H.ReadChatLines(frame)
+    local lines = {}
+    local skipped = 0
+    if not frame then
+        return lines, skipped
+    end
+    local count
+    if frame.GetNumMessages then
+        local ok, n = pcall(frame.GetNumMessages, frame)
+        if ok then
+            count = H.PlainNumber(n)
+        end
+    end
+    if count and frame.GetMessageInfo then
+        for i = 1, count do
+            local ok, text = pcall(frame.GetMessageInfo, frame, i)
+            if ok then
+                local line, secret = H.SafeLine(text)
+                if line and line ~= "" then
+                    lines[#lines + 1] = line
+                elseif secret then
+                    skipped = skipped + 1
+                end
+            end
+        end
+    end
+    if #lines == 0 and type(frame.visibleLines) == "table" then
+        local total = #frame.visibleLines
+        for i = 1, total do
+            local region = frame.visibleLines[i]
+            local info = type(region) == "table" and region.messageInfo
+            local text = type(info) == "table" and info.message or nil
+            local line, secret = H.SafeLine(text)
+            if line and line ~= "" then
+                lines[#lines + 1] = line
+            elseif secret then
+                skipped = skipped + 1
+            end
+        end
+    end
+    return lines, skipped
+end
+
+function H.AddBorder(frame, color, alpha, thickness, layer)
+    local t = thickness or 1
+    local edges = {}
+    local function make()
+        local tex = frame:CreateTexture(nil, layer or "BORDER")
+        tex:SetColorTexture(color[1], color[2], color[3], alpha or 1)
+        edges[#edges + 1] = tex
+        return tex
+    end
+    local top = make()
+    top:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+    top:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    top:SetHeight(t)
+    local bottom = make()
+    bottom:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+    bottom:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    bottom:SetHeight(t)
+    local left = make()
+    left:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+    left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+    left:SetWidth(t)
+    local right = make()
+    right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    right:SetWidth(t)
+    return edges
+end
+
+-- Two stacked document pages drawn from flat textures: a crisp copy icon.
+function H.BuildCopyIcon(btn)
+    local gold = Data.CHAT_GOLD
+    local bg = Data.CHAT_BG
+    local back = CreateFrame("Frame", nil, btn)
+    back:SetSize(8, 10)
+    back:SetPoint("TOPLEFT", btn, "TOPLEFT", 4, -3)
+    back:EnableMouse(false)
+    H.AddBorder(back, gold, 1, 1)
+
+    local front = CreateFrame("Frame", nil, btn)
+    front:SetSize(8, 10)
+    front:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -4, 3)
+    front:SetFrameLevel(back:GetFrameLevel() + 1)
+    front:EnableMouse(false)
+    local fill = front:CreateTexture(nil, "BACKGROUND")
+    fill:SetAllPoints(front)
+    fill:SetColorTexture(bg[1], bg[2], bg[3], 1)
+    H.AddBorder(front, gold, 1, 1)
+    for i = 1, 3 do
+        local line = front:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(gold[1], gold[2], gold[3], 0.9)
+        line:SetHeight(1)
+        line:SetPoint("TOPLEFT", front, "TOPLEFT", 2, -2 - (i - 1) * 3)
+        line:SetPoint("TOPRIGHT", front, "TOPRIGHT", -2, -2 - (i - 1) * 3)
+    end
+end
+
+function H.MakeCopyButton(chatFrame)
+    local gold = Data.CHAT_GOLD
+    local bg = Data.CHAT_BG
+    local btn = CreateFrame("Button", nil, chatFrame)
+    btn:SetSize(18, 18)
+    btn:SetPoint("TOPRIGHT", chatFrame, "TOPRIGHT", -4, -4)
+    btn:SetFrameLevel((chatFrame:GetFrameLevel() or 1) + 8)
+    btn:RegisterForClicks("LeftButtonUp")
+    local back = btn:CreateTexture(nil, "BACKGROUND")
+    back:SetAllPoints(btn)
+    back:SetColorTexture(bg[1], bg[2], bg[3], 0.95)
+    H.AddBorder(btn, gold, 0.9, 1)
+    H.BuildCopyIcon(btn)
+    local glow = btn:CreateTexture(nil, "HIGHLIGHT")
+    glow:SetAllPoints(btn)
+    glow:SetColorTexture(gold[1], gold[2], gold[3], 0.16)
+    btn:SetAlpha(0.35)
+    btn:SetScript("OnEnter", function(self)
+        self:SetAlpha(1)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetText("Copy Chat", gold[1], gold[2], gold[3])
+            GameTooltip:Show()
+        end
+    end)
+    btn:SetScript("OnLeave", function(self)
+        self:SetAlpha(0.35)
+        if GameTooltip and GameTooltip:GetOwner() == self then
+            GameTooltip:Hide()
+        end
+    end)
+    btn:SetScript("OnClick", function()
+        H.OpenChatCopy(chatFrame)
+    end)
+    return btn
+end
+
+function H.EnsureChatCopyFrame()
+    if State.chatCopy then
+        return State.chatCopy
+    end
+    local gold = Data.CHAT_GOLD
+    local bg = Data.CHAT_BG
+    local f = CreateFrame("Frame", "XiusCoreChatCopyFrame", UIParent)
+    f:SetSize(640, 400)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    f:SetFrameStrata("DIALOG")
+    f:SetToplevel(true)
+    f:SetMovable(true)
+    f:SetResizable(true)
+    f:SetClampedToScreen(true)
+    f:EnableMouse(true)
+    if f.SetResizeBounds then
+        pcall(f.SetResizeBounds, f, 360, 220, 1600, 1100)
+    elseif f.SetMinResize then
+        pcall(f.SetMinResize, f, 360, 220)
+    end
+    local back = f:CreateTexture(nil, "BACKGROUND")
+    back:SetAllPoints(f)
+    back:SetColorTexture(bg[1], bg[2], bg[3], 0.97)
+    H.AddBorder(f, gold, 1, 1)
+
+    local bar = CreateFrame("Frame", nil, f)
+    bar:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
+    bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
+    bar:SetHeight(26)
+    bar:EnableMouse(true)
+    bar:RegisterForDrag("LeftButton")
+    bar:SetScript("OnDragStart", function()
+        f:StartMoving()
+    end)
+    bar:SetScript("OnDragStop", function()
+        f:StopMovingOrSizing()
+    end)
+    f.title = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.title:SetPoint("LEFT", bar, "LEFT", 10, 0)
+    f.title:SetTextColor(gold[1], gold[2], gold[3], 1)
+    f.title:SetText("Chat Copy")
+
+    local close = CreateFrame("Button", nil, f)
+    close:SetSize(18, 18)
+    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -5)
+    close:SetFrameLevel(bar:GetFrameLevel() + 2)
+    local closeBg = close:CreateTexture(nil, "BACKGROUND")
+    closeBg:SetAllPoints(close)
+    closeBg:SetColorTexture(bg[1], bg[2], bg[3], 1)
+    H.AddBorder(close, gold, 0.9, 1)
+    local closeText = close:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    closeText:SetPoint("CENTER", close, "CENTER", 0, 0)
+    closeText:SetTextColor(gold[1], gold[2], gold[3], 1)
+    closeText:SetText("X")
+    local closeGlow = close:CreateTexture(nil, "HIGHLIGHT")
+    closeGlow:SetAllPoints(close)
+    closeGlow:SetColorTexture(gold[1], gold[2], gold[3], 0.18)
+    close:SetScript("OnClick", function()
+        f:Hide()
+    end)
+
+    local well = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+    well:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -32)
+    well:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 26)
+    well:SetColorTexture(0.05, 0.055, 0.07, 1)
+
+    local scroll
+    local scrollOk = pcall(function()
+        scroll = CreateFrame("ScrollFrame", "XiusCoreChatCopyScroll", f, "UIPanelScrollFrameTemplate")
+    end)
+    if not scrollOk or not scroll then
+        scroll = CreateFrame("ScrollFrame", nil, f)
+        scroll:EnableMouseWheel(true)
+        scroll:SetScript("OnMouseWheel", function(self, delta)
+            local range = self:GetVerticalScrollRange()
+            local pos = self:GetVerticalScroll() - delta * 40
+            if pos < 0 then
+                pos = 0
+            elseif pos > range then
+                pos = range
+            end
+            self:SetVerticalScroll(pos)
+        end)
+    end
+    scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -36)
+    scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -30, 30)
+
+    local eb = CreateFrame("EditBox", nil, scroll)
+    eb:SetMultiLine(true)
+    eb:SetAutoFocus(false)
+    eb:SetFontObject(_G.ChatFontNormal or _G.GameFontHighlight)
+    eb:SetTextInsets(4, 4, 4, 4)
+    eb:SetWidth(590)
+    scroll:SetScrollChild(eb)
+    scroll:SetScript("OnSizeChanged", function(_, width)
+        if type(width) == "number" then
+            eb:SetWidth(max(60, width - 4))
+        end
+    end)
+    eb:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        f:Hide()
+    end)
+    eb:SetScript("OnCursorChanged", function(self, _, y, _, h)
+        local parent = self:GetParent()
+        if not parent or type(y) ~= "number" or type(h) ~= "number" then
+            return
+        end
+        local top = XiusCore:SafeDimension(parent:GetVerticalScroll(), nil)
+        local view = XiusCore:SafeHeight(parent, nil)
+        if not top or not view then
+            return
+        end
+        local pos = -y
+        if pos < top then
+            parent:SetVerticalScroll(pos)
+        elseif pos + h > top + view then
+            parent:SetVerticalScroll(pos + h - view)
+        end
+    end)
+
+    f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 8)
+    f.hint:SetText("Ctrl+C to copy. Esc to close.")
+
+    local grip = CreateFrame("Button", nil, f)
+    grip:SetSize(16, 16)
+    grip:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -3, 3)
+    grip:SetFrameLevel(f:GetFrameLevel() + 6)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    grip:SetScript("OnMouseDown", function()
+        f:StartSizing("BOTTOMRIGHT")
+    end)
+    grip:SetScript("OnMouseUp", function()
+        f:StopMovingOrSizing()
+    end)
+
+    f:SetScript("OnHide", function()
+        eb:ClearFocus()
+    end)
+    f.scroll = scroll
+    f.edit = eb
+    f:Hide()
+    if _G.UISpecialFrames then
+        local present = false
+        for i = 1, #_G.UISpecialFrames do
+            if _G.UISpecialFrames[i] == "XiusCoreChatCopyFrame" then
+                present = true
+                break
+            end
+        end
+        if not present then
+            _G.UISpecialFrames[#_G.UISpecialFrames + 1] = "XiusCoreChatCopyFrame"
+        end
+    end
+    State.chatCopy = f
+    return f
+end
+
+function H.OpenChatCopy(chatFrame)
+    if not chatFrame then
+        return
+    end
+    local f = H.EnsureChatCopyFrame()
+    local lines, skipped = H.ReadChatLines(chatFrame)
+    local out = {}
+    for i = 1, #lines do
+        out[#out + 1] = H.StripChatEscapes(lines[i])
+    end
+    local text = table.concat(out, "\n")
+    if text == "" then
+        text = "(No readable chat lines in this window.)"
+    end
+    local label = "Chat"
+    if GetChatWindowInfo and chatFrame.GetID then
+        local ok, name = pcall(GetChatWindowInfo, chatFrame:GetID())
+        name = ok and H.PlainString(name) or nil
+        if name then
+            label = name
+        end
+    end
+    f.title:SetText("Chat Copy - " .. label)
+    if skipped > 0 then
+        f.hint:SetText(format("Ctrl+C to copy. Esc to close. %d protected line(s) were hidden by the game.", skipped))
+    else
+        f.hint:SetText("Ctrl+C to copy. Esc to close.")
+    end
+    f:Show()
+    f:Raise()
+    f.edit:SetText(text)
+    f.edit:SetFocus()
+    f.edit:HighlightText()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.05, function()
+            if f:IsShown() then
+                local range = f.scroll:GetVerticalScrollRange()
+                if type(range) == "number" then
+                    f.scroll:SetVerticalScroll(range)
+                end
+            end
+        end)
+    end
+end
+
+function H.SyncChatCopyButtons()
+    local want = H.On("chatCopyButton")
+    for i = 1, H.ChatWindowCount() do
+        local frame = _G["ChatFrame" .. i]
+        local btn = State.chatCopyButtons[i]
+        if frame and frame.CreateTexture and want and not btn then
+            btn = H.MakeCopyButton(frame)
+            State.chatCopyButtons[i] = btn
+        end
+        if btn then
+            if want then
+                btn:Show()
+            else
+                btn:Hide()
+            end
+        end
+    end
+    if not want and State.chatCopy then
+        State.chatCopy:Hide()
+    end
+end
+
+-- Chat edit box attributes: channel / whisper details that go with a sent line.
+function H.PlainAttr(value)
+    if H.Hidden(value) then
+        return nil
+    end
+    local kind = type(value)
+    if kind == "string" or kind == "number" then
+        return value
+    end
+    return nil
+end
+
+function H.ChatAttrs(editBox)
+    local attrs = {}
+    if not editBox or not editBox.GetAttribute then
+        return attrs
+    end
+    local ok, kind = pcall(editBox.GetAttribute, editBox, "chatType")
+    attrs.chatType = ok and H.PlainAttr(kind) or nil
+    local ok2, tell = pcall(editBox.GetAttribute, editBox, "tellTarget")
+    attrs.tellTarget = ok2 and H.PlainAttr(tell) or nil
+    local ok3, channel = pcall(editBox.GetAttribute, editBox, "channelTarget")
+    attrs.channelTarget = ok3 and H.PlainAttr(channel) or nil
+    return attrs
+end
+
+function H.ChatBoxText(editBox)
+    if not editBox or not editBox.GetText then
+        return nil
+    end
+    local ok, text = pcall(editBox.GetText, editBox)
+    if not ok then
+        return nil
+    end
+    local line = H.SafeLine(text)
+    return line
+end
+
+-- Runs after Blizzard's own text handling, so slash commands are already parsed.
+function H.OnChatEditChanged(editBox, userInput)
+    if not H.On("chatHistoryArrows") then
+        return
+    end
+    local isUser = (not H.Hidden(userInput)) and userInput == true
+    if isUser and State.chatBrowse and State.chatBrowse.box == editBox then
+        State.chatBrowse = nil
+    end
+    local text = H.ChatBoxText(editBox)
+    if text == nil then
+        return
+    end
+    if text == "" then
+        -- The player erased it by hand: nothing is waiting to be sent.
+        -- A clear done by the game (after Enter) keeps the snapshot for the send hook.
+        if isUser then
+            State.chatSnap[editBox] = nil
+        end
+        return
+    end
+    State.chatSnap[editBox] = { text = text, attrs = H.ChatAttrs(editBox) }
+end
+
+-- Post-hook on ChatEdit_SendText / ChatFrameUtil.SendText. The snapshot holds the line as it
+-- looked before Blizzard sent and cleared the box.
+function H.OnChatSend(editBox)
+    if not H.On("chatHistoryArrows") then
+        return
+    end
+    if type(editBox) ~= "table" or not editBox.GetText then
+        return
+    end
+    local snap = State.chatSnap[editBox]
+    State.chatSnap[editBox] = nil
+    local text, attrs
+    if snap and snap.text and snap.text ~= "" then
+        text = snap.text
+        if find(text, "^%s*/") then
+            attrs = snap.attrs
+        else
+            attrs = H.ChatAttrs(editBox)
+        end
+    else
+        text = H.ChatBoxText(editBox)
+        attrs = H.ChatAttrs(editBox)
+    end
+    if not text then
+        return
+    end
+    text = match(text, "^%s*(.-)%s*$") or text
+    if text == "" then
+        return
+    end
+    attrs = attrs or {}
+    local entry = {
+        text = text,
+        chatType = attrs.chatType or "SAY",
+        tellTarget = attrs.tellTarget,
+        channelTarget = attrs.channelTarget,
+    }
+    local list = State.chatSent
+    local last = list[#list]
+    State.chatBrowse = nil
+    if last and last.text == entry.text and last.chatType == entry.chatType
+        and last.tellTarget == entry.tellTarget and last.channelTarget == entry.channelTarget then
+        return
+    end
+    list[#list + 1] = entry
+    while #list > Data.CHAT_MAX_SENT do
+        table.remove(list, 1)
+    end
+end
+
+function H.RefreshChatHeader(editBox)
+    local update = _G.ChatEdit_UpdateHeader
+    if type(update) ~= "function" and type(_G.ChatFrameUtil) == "table" then
+        update = _G.ChatFrameUtil.UpdateHeader
+    end
+    if type(update) == "function" then
+        pcall(update, editBox)
+    end
+end
+
+function H.RecallChat(editBox, entry)
+    if not editBox or not entry then
+        return
+    end
+    local text = entry.text or ""
+    if editBox.SetAttribute then
+        if entry.chatType then
+            pcall(editBox.SetAttribute, editBox, "chatType", entry.chatType)
+        end
+        pcall(editBox.SetAttribute, editBox, "tellTarget", entry.tellTarget)
+        pcall(editBox.SetAttribute, editBox, "channelTarget", entry.channelTarget)
+    end
+    editBox:SetText(text)
+    H.RefreshChatHeader(editBox)
+    local length = strlenutf8 and strlenutf8(text) or #text
+    pcall(editBox.SetCursorPosition, editBox, length)
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, function()
+            if H.ChatBoxText(editBox) == text then
+                pcall(editBox.SetCursorPosition, editBox, length)
+            end
+        end)
+    end
+end
+
+function H.CaptureDraft(editBox)
+    local attrs = H.ChatAttrs(editBox)
+    return {
+        text = H.ChatBoxText(editBox) or "",
+        chatType = attrs.chatType,
+        tellTarget = attrs.tellTarget,
+        channelTarget = attrs.channelTarget,
+    }
+end
+
+function H.OnChatArrow(editBox, key)
+    if not H.On("chatHistoryArrows") then
+        return
+    end
+    key = H.PlainString(key)
+    if key ~= "UP" and key ~= "DOWN" then
+        return
+    end
+    local list = State.chatSent
+    local browse = State.chatBrowse
+    if browse and browse.box ~= editBox then
+        browse = nil
+        State.chatBrowse = nil
+    end
+    if key == "UP" then
+        if #list == 0 then
+            return
+        end
+        if not browse then
+            browse = { box = editBox, pos = #list + 1, draft = H.CaptureDraft(editBox) }
+            State.chatBrowse = browse
+        end
+        if browse.pos > 1 then
+            browse.pos = browse.pos - 1
+        end
+        H.RecallChat(editBox, list[browse.pos])
+    else
+        if not browse then
+            return
+        end
+        if browse.pos < #list then
+            browse.pos = browse.pos + 1
+            H.RecallChat(editBox, list[browse.pos])
+        else
+            H.RecallChat(editBox, browse.draft)
+            State.chatBrowse = nil
+        end
+    end
+end
+
+-- Opening or closing chat always starts browse at the bottom of the session log.
+function H.ResetChatBrowse(editBox)
+    State.chatBrowse = nil
+    if editBox and State.chatSnap then
+        State.chatSnap[editBox] = nil
+    end
+end
+
+-- Snapshot the readable line before Blizzard clears it on Enter.
+function H.OnChatEnterPressed(editBox)
+    if not H.On("chatHistoryArrows") then
+        return
+    end
+    local text = H.ChatBoxText(editBox)
+    if not text or text == "" then
+        return
+    end
+    State.chatSnap[editBox] = { text = text, attrs = H.ChatAttrs(editBox) }
+end
+
+function H.OnChatActivate(editBox)
+    H.ResetChatBrowse(editBox)
+    H.PrepareChatEditBox(editBox)
+end
+
+function H.OnChatDeactivate(editBox)
+    H.ResetChatBrowse(editBox)
+end
+
+function H.PrepareChatEditBox(editBox)
+    if type(editBox) ~= "table" or not editBox.HookScript or not editBox.GetObjectType then
+        return
+    end
+    local want = H.On("chatHistoryArrows")
+    if not State.chatBoxHooked[editBox] then
+        State.chatBoxHooked[editBox] = true
+        pcall(editBox.HookScript, editBox, "OnTextChanged", H.OnChatEditChanged)
+        pcall(editBox.HookScript, editBox, "OnArrowPressed", H.OnChatArrow)
+        pcall(editBox.HookScript, editBox, "OnEnterPressed", H.OnChatEnterPressed)
+        pcall(editBox.HookScript, editBox, "OnEditFocusGained", function(self)
+            H.ResetChatBrowse(self)
+            if self.SetAltArrowKeyMode and H.On("chatHistoryArrows") then
+                State.chatArrowOwned[self] = true
+                pcall(self.SetAltArrowKeyMode, self, false)
+            end
+        end)
+        pcall(editBox.HookScript, editBox, "OnEscapePressed", function(self)
+            H.ResetChatBrowse(self)
+        end)
+    end
+    if editBox.SetAltArrowKeyMode then
+        if want then
+            State.chatArrowOwned[editBox] = true
+            pcall(editBox.SetAltArrowKeyMode, editBox, false)
+        elseif State.chatArrowOwned[editBox] then
+            State.chatArrowOwned[editBox] = nil
+            pcall(editBox.SetAltArrowKeyMode, editBox, true)
+        end
+    end
+end
+
+function H.SyncChatHistoryBoxes()
+    for i = 1, H.ChatWindowCount() do
+        local box = _G["ChatFrame" .. i .. "EditBox"]
+        if box then
+            H.PrepareChatEditBox(box)
+        end
+    end
+    if not H.On("chatHistoryArrows") then
+        State.chatBrowse = nil
+    end
+end
+
+function H.SyncChatTools()
+    H.SyncChatCopyButtons()
+    H.SyncChatHistoryBoxes()
+end
+
+--------------------------------------------------------------------------------
+-- Quest link copy: Shift inserts into chat, Ctrl (or plain click when no quest
+-- UI opens) shows a fixed-size copy popup. Always hooksecurefunc SetItemRef.
+--------------------------------------------------------------------------------
+
+function H.StripQuestLinkName(text)
+    text = H.SafeLine(text)
+    if not text then
+        return nil
+    end
+    text = gsub(text, "|c%x%x%x%x%x%x%x%x", "")
+    text = gsub(text, "|r", "")
+    text = gsub(text, "|H[^|]*|h", "")
+    text = gsub(text, "|h", "")
+    text = gsub(text, "^%s*%[", "")
+    text = gsub(text, "%]%s*$", "")
+    text = match(text, "^%s*(.-)%s*$") or text
+    if text == "" then
+        return nil
+    end
+    return text
+end
+
+function H.ParseQuestRef(link, text)
+    link = H.SafeLine(link)
+    if not link then
+        return nil
+    end
+    local questID = match(link, "quest:(%d+)")
+    questID = questID and tonumber(questID) or nil
+    if not questID then
+        return nil
+    end
+    local plainText = H.SafeLine(text)
+    local questName = H.StripQuestLinkName(plainText) or ("Quest " .. questID)
+    local chatLink = plainText
+    if not chatLink or not find(chatLink, "|Hquest:", 1, true) then
+        if find(link, "|Hquest:", 1, true) then
+            chatLink = link
+        else
+            local payload = match(link, "(|?H?quest:%d+[^|%s]*)")
+            if payload then
+                payload = gsub(payload, "^|H", "")
+                payload = gsub(payload, "^H", "")
+                chatLink = format("|cffffff00|H%s|h[%s]|h|r", payload, questName)
+            else
+                chatLink = format("|cffffff00|Hquest:%d|h[%s]|h|r", questID, questName)
+            end
+        end
+    end
+    return questID, questName, chatLink
+end
+
+function H.ActiveChatEdit()
+    local edit
+    if ChatEdit_GetActiveWindow then
+        local ok, box = pcall(ChatEdit_GetActiveWindow)
+        if ok then
+            edit = box
+        end
+    end
+    if type(edit) ~= "table" or not edit.GetText then
+        return nil
+    end
+    return edit
+end
+
+function H.TryInsertQuestLink(chatLink)
+    chatLink = H.SafeLine(chatLink)
+    if not chatLink then
+        return false
+    end
+    local edit = H.ActiveChatEdit()
+    if not edit then
+        return false
+    end
+    local current = H.ChatBoxText(edit) or ""
+    if find(current, chatLink, 1, true) then
+        return true
+    end
+    local questKey = match(chatLink, "quest:%d+")
+    if questKey and find(current, questKey, 1, true) then
+        return true
+    end
+    if edit.InsertLink then
+        local ok = pcall(edit.InsertLink, edit, chatLink)
+        if ok then
+            return true
+        end
+    end
+    if ChatEdit_InsertLink then
+        local ok = pcall(ChatEdit_InsertLink, chatLink)
+        if ok then
+            return true
+        end
+    end
+    pcall(edit.SetText, edit, current .. chatLink)
+    return true
+end
+
+function H.QuestCopyValue(mode, questName, chatLink, questID)
+    if mode == "link" then
+        return chatLink or ""
+    end
+    if mode == "id" then
+        return tostring(questID or "")
+    end
+    return questName or ""
+end
+
+function H.SetQuestCopyMode(mode)
+    local f = State.questCopy
+    if not f then
+        return
+    end
+    f.mode = mode or "name"
+    local value = H.QuestCopyValue(f.mode, f.questName, f.chatLink, f.questID)
+    if f.edit then
+        f.edit:SetText(value)
+        f.edit:SetFocus()
+        f.edit:HighlightText()
+    end
+    if f.pills then
+        for id, pill in pairs(f.pills) do
+            if pill.label then
+                if id == f.mode then
+                    pill.label:SetTextColor(Data.CHAT_GOLD[1], Data.CHAT_GOLD[2], Data.CHAT_GOLD[3], 1)
+                else
+                    pill.label:SetTextColor(0.78, 0.80, 0.84, 1)
+                end
+            end
+        end
+    end
+end
+
+function H.MakeQuestCopyPill(parent, id, label, x)
+    local gold = Data.CHAT_GOLD
+    local bg = Data.CHAT_BG
+    local pill = CreateFrame("Button", nil, parent)
+    pill:SetSize(108, 20)
+    pill:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", x, 8)
+    local fill = pill:CreateTexture(nil, "BACKGROUND")
+    fill:SetAllPoints(pill)
+    fill:SetColorTexture(bg[1], bg[2], bg[3], 1)
+    H.AddBorder(pill, gold, 0.85, 1)
+    local text = pill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    text:SetPoint("CENTER", pill, "CENTER", 0, 0)
+    text:SetText(label)
+    text:SetTextColor(0.78, 0.80, 0.84, 1)
+    pill.label = text
+    local glow = pill:CreateTexture(nil, "HIGHLIGHT")
+    glow:SetAllPoints(pill)
+    glow:SetColorTexture(gold[1], gold[2], gold[3], 0.14)
+    pill:SetScript("OnClick", function()
+        H.SetQuestCopyMode(id)
+    end)
+    return pill
+end
+
+function H.EnsureQuestCopyFrame()
+    if State.questCopy then
+        return State.questCopy
+    end
+    local gold = Data.CHAT_GOLD
+    local bg = Data.CHAT_BG
+    -- Fixed pixel size only. Never derive width from secret tooltip/chat geometry.
+    local f = CreateFrame("Frame", "XiusCoreQuestLinkCopyFrame", UIParent)
+    f:SetSize(360, 105)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    f:SetFrameStrata("DIALOG")
+    f:SetToplevel(true)
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function(self)
+        self:StartMoving()
+    end)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+    end)
+    local back = f:CreateTexture(nil, "BACKGROUND")
+    back:SetAllPoints(f)
+    back:SetColorTexture(bg[1], bg[2], bg[3], 0.97)
+    H.AddBorder(f, gold, 1, 1)
+
+    f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.title:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -10)
+    f.title:SetTextColor(gold[1], gold[2], gold[3], 1)
+    f.title:SetText("Copy Quest Link")
+
+    local close = CreateFrame("Button", nil, f)
+    close:SetSize(18, 18)
+    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -8)
+    local closeBg = close:CreateTexture(nil, "BACKGROUND")
+    closeBg:SetAllPoints(close)
+    closeBg:SetColorTexture(bg[1], bg[2], bg[3], 1)
+    H.AddBorder(close, gold, 0.9, 1)
+    local closeText = close:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    closeText:SetPoint("CENTER", close, "CENTER", 0, 0)
+    closeText:SetTextColor(gold[1], gold[2], gold[3], 1)
+    closeText:SetText("X")
+    close:SetScript("OnClick", function()
+        f:Hide()
+    end)
+
+    local well = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+    well:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -28)
+    well:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -28)
+    well:SetHeight(24)
+    well:SetColorTexture(0.05, 0.055, 0.07, 1)
+
+    local eb = CreateFrame("EditBox", nil, f)
+    eb:SetPoint("TOPLEFT", well, "TOPLEFT", 6, -3)
+    eb:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -6, 3)
+    eb:SetAutoFocus(false)
+    eb:SetFontObject(_G.ChatFontNormal or _G.GameFontHighlight)
+    eb:SetTextInsets(2, 2, 0, 0)
+    eb:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        f:Hide()
+    end)
+    eb:SetScript("OnEnterPressed", function(self)
+        self:HighlightText()
+    end)
+    eb:SetScript("OnKeyUp", function(self, key)
+        key = H.PlainString(key)
+        if key == "C" and IsControlKeyDown and IsControlKeyDown() then
+            f:Hide()
+        end
+    end)
+    f.edit = eb
+    f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.hint:SetPoint("TOPLEFT", well, "BOTTOMLEFT", 0, -3)
+    f.hint:SetText("Ctrl+C to copy. Esc to close.")
+    f.pills = {
+        name = H.MakeQuestCopyPill(f, "name", "Quest Name", 12),
+        link = H.MakeQuestCopyPill(f, "link", "Chat Link", 126),
+        id = H.MakeQuestCopyPill(f, "id", "Quest ID", 240),
+    }
+    f:SetScript("OnHide", function()
+        eb:ClearFocus()
+    end)
+    f:Hide()
+    if _G.UISpecialFrames then
+        local present = false
+        for i = 1, #_G.UISpecialFrames do
+            if _G.UISpecialFrames[i] == "XiusCoreQuestLinkCopyFrame" then
+                present = true
+                break
+            end
+        end
+        if not present then
+            _G.UISpecialFrames[#_G.UISpecialFrames + 1] = "XiusCoreQuestLinkCopyFrame"
+        end
+    end
+    State.questCopy = f
+    return f
+end
+
+function H.OpenQuestLinkCopy(questName, chatLink, questID)
+    if not H.On("questLinkCopy") then
+        return
+    end
+    local f = H.EnsureQuestCopyFrame()
+    f.questName = questName or ("Quest " .. tostring(questID or "?"))
+    f.chatLink = chatLink or ""
+    f.questID = questID
+    f.title:SetText("Copy Quest Link")
+    f:Show()
+    f:Raise()
+    H.SetQuestCopyMode("name")
+end
+
+function H.OnSetItemRef(link, text, button)
+    if not H.On("questLinkCopy") then
+        return
+    end
+    -- SafeLine / ParseQuestRef reject secret or unreadable link and text values.
+    if not link or not H.SafeLine(link) then
+        return
+    end
+    local questID, questName, chatLink = H.ParseQuestRef(link, text)
+    if not questID then
+        return
+    end
+    local btn = H.PlainString(button)
+    local isLeft = (not btn) or btn == "LeftButton" or btn == "LeftButtonUp"
+    if not isLeft then
+        return
+    end
+    local shift = IsShiftKeyDown and IsShiftKeyDown()
+    local ctrl = IsControlKeyDown and IsControlKeyDown()
+    if shift and not ctrl then
+        if H.ActiveChatEdit() then
+            H.TryInsertQuestLink(chatLink)
+        end
+        return
+    end
+    -- Open centered copy popup directly on quest link click so Ctrl+C works even if a map/quest window is open.
+    H.OpenQuestLinkCopy(questName, chatLink, questID)
+end
+
+function H.InstallChatHooks()
+    if State.chatHooksInstalled or type(hooksecurefunc) ~= "function" then
+        return
+    end
+    State.chatHooksInstalled = true
+    local function hookGlobal(name, fn)
+        if type(_G[name]) == "function" then
+            pcall(hooksecurefunc, name, fn)
+        end
+    end
+    local function hookUtil(name, fn)
+        local util = _G.ChatFrameUtil
+        if type(util) == "table" and type(util[name]) == "function" then
+            pcall(hooksecurefunc, util, name, fn)
+        end
+    end
+    -- Newly popped-out whisper or chat tabs get the button and the history hooks.
+    hookGlobal("FCF_OpenTemporaryWindow", H.SyncChatTools)
+    hookGlobal("FCF_OpenNewWindow", H.SyncChatTools)
+    hookUtil("OpenTemporaryWindow", H.SyncChatTools)
+    hookUtil("OpenNewWindow", H.SyncChatTools)
+    hookGlobal("ChatEdit_SendText", H.OnChatSend)
+    hookUtil("SendText", H.OnChatSend)
+    -- Activate re-applies SetAltArrowKeyMode(false). Deactivate resets the browse index.
+    hookGlobal("ChatEdit_ActivateChat", H.OnChatActivate)
+    hookUtil("ActivateChat", H.OnChatActivate)
+    hookGlobal("ChatEdit_DeactivateChat", H.OnChatDeactivate)
+    hookUtil("DeactivateChat", H.OnChatDeactivate)
+    -- Quest links: never assign SetItemRef; only hook after Blizzard.
+    hookGlobal("SetItemRef", H.OnSetItemRef)
+end
+
+function QOL:ApplyChatTools()
+    H.InstallChatHooks()
+    H.SyncChatTools()
 end
 
 function QOL:Apply()
@@ -1725,6 +3478,9 @@ function QOL:Apply()
     if self.ApplyChatHistory then
         self:ApplyChatHistory()
     end
+    if self.ApplyChatTools then
+        self:ApplyChatTools()
+    end
     if self.ApplyLootVendorSettings then
         self:ApplyLootVendorSettings()
     end
@@ -1733,6 +3489,10 @@ function QOL:Apply()
     end
     if self.ApplyRoleSettings then
         self:ApplyRoleSettings()
+    end
+    local afk = XiusUI.modules and XiusUI.modules.PvPAFK
+    if afk and afk.Apply then
+        afk:Apply()
     end
 end
 
@@ -1797,16 +3557,34 @@ function H.InstallHooks()
         if type(PlayerFrame_Update) == "function" then
             hooksecurefunc("PlayerFrame_Update", function()
                 H.PaintName(_G.PlayerFrame, "player")
+                H.QueueNameRepaint()
             end)
         end
         if type(TargetFrame_Update) == "function" then
             hooksecurefunc("TargetFrame_Update", function()
                 H.PaintName(_G.TargetFrame, "target")
+                H.QueueNameRepaint()
             end)
         end
         if type(FocusFrame_Update) == "function" then
             hooksecurefunc("FocusFrame_Update", function()
                 H.PaintName(_G.FocusFrame, "focus")
+                H.QueueNameRepaint()
+            end)
+        end
+        local function HookRepaint(name)
+            if type(_G[name]) == "function" then
+                hooksecurefunc(name, function(frame)
+                    H.RepaintUnitFrame(frame)
+                end)
+            end
+        end
+        HookRepaint("TargetFrame_CheckClassification")
+        HookRepaint("TargetFrame_CheckFaction")
+        HookRepaint("UnitFrame_Update")
+        if type(TargetFrameMixin) == "table" and type(TargetFrameMixin.CheckClassification) == "function" then
+            hooksecurefunc(TargetFrameMixin, "CheckClassification", function(frame)
+                H.RepaintUnitFrame(frame)
             end)
         end
     end
@@ -1865,9 +3643,13 @@ Data.OPTIONAL = {
     { "RESURRECT_REQUEST", "autoRes" },
     { "UI_ERROR_MESSAGE", "standDismount" },
     { "QUEST_LOG_UPDATE", "questLevels" },
+    { "GROUP_ROSTER_UPDATE", "classNameBg" },
     { "PLAYER_TARGET_CHANGED", "classNameBg" },
     { "PLAYER_FOCUS_CHANGED", "classNameBg" },
     { "UNIT_FACTION", "classNameBg" },
+    { "UNIT_NAME_UPDATE", "classNameBg" },
+    { "NAME_PLATE_UNIT_ADDED", "classNameBg" },
+    { "NAME_PLATE_UNIT_REMOVED", "classNameBg" },
     { "UPDATE_INVENTORY_DURABILITY", "durability" },
     { "PLAYER_EQUIPMENT_CHANGED", "durability" },
     { "UNIT_INVENTORY_CHANGED", "durability" },
@@ -1877,12 +3659,25 @@ State.optionalOn = {}
 
 function QOL:SyncEvents()
     local roleActive = self.GetDefaultGroupRole and self:GetDefaultGroupRole() ~= "NONE"
+    -- An event can be listed for several options. It stays on while any of them needs it.
+    local wanted = State.wantedEvents
+    if not wanted then
+        wanted = {}
+        State.wantedEvents = wanted
+    end
+    wipe(wanted)
     for i = 1, #Data.OPTIONAL do
         local event = Data.OPTIONAL[i][1]
-        local want = H.On(Data.OPTIONAL[i][2])
-        if event == "GROUP_ROSTER_UPDATE" and (roleActive or H.HidePartyRaid()) then
-            want = true
+        if H.On(Data.OPTIONAL[i][2]) then
+            wanted[event] = true
         end
+        if event == "GROUP_ROSTER_UPDATE" and (roleActive or H.HidePartyRaid()) then
+            wanted[event] = true
+        end
+    end
+    for i = 1, #Data.OPTIONAL do
+        local event = Data.OPTIONAL[i][1]
+        local want = wanted[event] == true
         if want and not State.optionalOn[event] then
             if pcall(State.qolEventFrame.RegisterEvent, State.qolEventFrame, event) then
                 State.optionalOn[event] = true
@@ -1926,6 +3721,17 @@ State.qolEventFrame:SetScript("OnEvent", function(_, event, first, second, third
     elseif event == "PLAYER_ENTERING_WORLD" then
         if State.presentationPending or State.paintPending then
             H.ApplyPresentation()
+        elseif H.On("classNameBg") then
+            H.PaintName(_G.PlayerFrame, "player")
+            H.PaintName(_G.TargetFrame, "target")
+            H.PaintName(_G.FocusFrame, "focus")
+        end
+        if H.On("classNameBg") then
+            H.QueueNameRepaint()
+        end
+        -- Blizzard can reset Alt-arrow mode on zoning. Put Up/Down history back on.
+        if H.SyncChatHistoryBoxes then
+            H.SyncChatHistoryBoxes()
         end
     elseif event == "QUEST_DETAIL" then
         H.TryAcceptQuest()
@@ -1964,11 +3770,15 @@ State.qolEventFrame:SetScript("OnEvent", function(_, event, first, second, third
         if H.HidePartyRaid() or State.groupFramesPending then
             H.ApplyGroupFrames()
         end
+        if H.On("classNameBg") then
+            H.PaintName(_G.PlayerFrame, "player")
+            H.QueueNameRepaint()
+        end
     elseif event == "PLAYER_TARGET_CHANGED" then
         H.PaintName(_G.TargetFrame, "target")
     elseif event == "PLAYER_FOCUS_CHANGED" then
         H.PaintName(_G.FocusFrame, "focus")
-    elseif event == "UNIT_FACTION" then
+    elseif event == "UNIT_FACTION" or event == "UNIT_NAME_UPDATE" then
         local watched = H.PlainString(first)
         if watched == "target" then
             H.PaintName(_G.TargetFrame, "target")
@@ -1976,6 +3786,23 @@ State.qolEventFrame:SetScript("OnEvent", function(_, event, first, second, third
             H.PaintName(_G.FocusFrame, "focus")
         elseif watched == "player" then
             H.PaintName(_G.PlayerFrame, "player")
+        elseif watched and find(watched, "nameplate", 1, true) == 1 then
+            local unitFrame = H.NameplateFrame(watched)
+            if unitFrame then
+                H.PaintName(unitFrame, watched)
+            end
+        end
+    elseif event == "NAME_PLATE_UNIT_ADDED" then
+        local unit = H.PlainString(first)
+        local unitFrame = unit and H.NameplateFrame(unit)
+        if unitFrame then
+            H.PaintName(unitFrame, unit)
+        end
+    elseif event == "NAME_PLATE_UNIT_REMOVED" then
+        local unit = H.PlainString(first)
+        if unit and State.namePlates[unit] then
+            H.HideNamePlate(State.namePlates[unit])
+            State.namePlates[unit] = nil
         end
     elseif event == "UPDATE_INVENTORY_DURABILITY" or event == "PLAYER_EQUIPMENT_CHANGED" then
         if H.FrameShown(_G.PaperDollFrame) then
@@ -2109,7 +3936,10 @@ function H.ShouldAutoLoot()
     if not H.OptionOn("fasterLoot") then
         return false
     end
-    -- Shift opens the loot window for this corpse.
+    -- Holding Shift (or the configured AUTOLOOTTOGGLE key) keeps the loot window open.
+    if H.ShiftDown() then
+        return false
+    end
     if IsModifiedClick then
         local ok, held = pcall(IsModifiedClick, "AUTOLOOTTOGGLE")
         if ok and not H.Hidden(held) and held then
@@ -2169,6 +3999,13 @@ function H.AutoRepair()
     if not H.OptionOn("autoRepair") then
         return
     end
+    if H.ShiftDown() then
+        return
+    end
+    if H.InFight() then
+        State.merchantQueued = true
+        return
+    end
     if not H.MerchantIsOpen() then
         return
     end
@@ -2205,39 +4042,52 @@ function H.AutoRepair()
     if type(qol) == "table" and qol.repairMode == "guild" then
         mode = "guild"
     end
-    local remaining = cost
-    local paidGuild = false
     if mode == "guild" and CanGuildBankRepair then
         local guildOk, canGuild = pcall(CanGuildBankRepair)
         if guildOk and not H.Hidden(canGuild) and canGuild then
-            if pcall(RepairAllItems, true) then
-                paidGuild = true
-                local againOk, again = pcall(GetRepairAllCost)
-                remaining = (againOk and H.PlainNumber(again)) or 0
+            -- Verify guild withdrawal limit and bank balance before issuing a guild repair
+            -- (RepairAllItems is asynchronous; GetRepairAllCost won't reflect it same-frame).
+            local withdrawLimit
+            if GetGuildBankWithdrawMoney then
+                local wOk, wVal = pcall(GetGuildBankWithdrawMoney)
+                if wOk then
+                    withdrawLimit = H.PlainNumber(wVal)
+                end
+            end
+            local guildMoney
+            if GetGuildBankMoney then
+                local gOk, gVal = pcall(GetGuildBankMoney)
+                if gOk then
+                    guildMoney = H.PlainNumber(gVal)
+                end
+            end
+            local available = cost
+            if withdrawLimit ~= nil and withdrawLimit >= 0 then
+                available = withdrawLimit
+            end
+            if guildMoney ~= nil and guildMoney < available then
+                available = guildMoney
+            end
+            if available >= cost then
+                if pcall(RepairAllItems, true) then
+                    QOL:Print("Repaired from the guild bank for " .. H.CoinString(cost) .. ".")
+                    return
+                end
             end
         end
     end
-    if remaining > 0 then
-        money = H.PlainNumber(GetMoney and GetMoney()) or money
-        if money < remaining then
-            if paidGuild then
-                QOL:Print("Guild repair covered part of the bill. Still need " .. H.CoinString(remaining) .. ".")
-            else
-                QOL:Print("Not enough gold to repair (" .. H.CoinString(remaining) .. ").")
-            end
-            return
-        end
-        if pcall(RepairAllItems) then
-            if paidGuild then
-                QOL:Print("Guild bank repaired what it could. Personal gold paid " .. H.CoinString(remaining) .. ".")
-            else
-                QOL:Print("Repaired for " .. H.CoinString(remaining) .. ".")
-            end
-        end
+
+    money = H.PlainNumber(GetMoney and GetMoney()) or money
+    if money < cost then
+        QOL:Print("Not enough gold to repair (" .. H.CoinString(cost) .. ").")
         return
     end
-    if paidGuild then
-        QOL:Print("Repaired from the guild bank for " .. H.CoinString(cost) .. ".")
+    if pcall(RepairAllItems) then
+        if mode == "guild" then
+            QOL:Print("Guild bank repair unavailable. Repaired with personal gold for " .. H.CoinString(cost) .. ".")
+        else
+            QOL:Print("Repaired for " .. H.CoinString(cost) .. ".")
+        end
     end
 end
 

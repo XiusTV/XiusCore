@@ -19,6 +19,10 @@ local addonName, ns = ...
       XiusCore:RemoveItemTooltipHandler(id)
       XiusCore:RemoveUnitTooltipHandler(id)
       XiusCore:RemoveSpellTooltipHandler(id)
+      XiusCore:SafeDimension(value, fallback)
+      XiusCore:FrameHasSecrets(frame)
+      XiusCore:TooltipHasSecrets(tooltip)
+      XiusCore:CanSkinFrame(frame)
 
     Built-in services (dormant until UseService):
       ItemScanner, InventoryCache, SpecTracker, TooltipBus,
@@ -64,6 +68,12 @@ function S.Hidden(value)
                 return true
             end
         elseif type(secret) == "string" and string.find(secret, "secret", 1, true) then
+            return true
+        end
+    end
+    if issecrettable then
+        local ok, secret = pcall(issecrettable, value)
+        if ok and secret then
             return true
         end
     end
@@ -245,9 +255,29 @@ function XiusCore:UseService(name)
     return inst
 end
 
+S.CALLBACK_PRODUCERS = {
+    XIUS_INVENTORY_UPDATED = "InventoryCache",
+    XIUS_GEAR_UPDATED = "InventoryCache",
+    XIUS_SPEC_UPDATED = "SpecTracker",
+    XIUS_ZONE_UPDATED = "ZoneBus",
+    XIUS_PROFESSIONS_UPDATED = "ProfessionCache",
+    XIUS_ROSTER_UPDATED = "RosterBus",
+    XIUS_SPELLS_UPDATED = "SpellCache",
+    XIUS_QUESTLOG_UPDATED = "QuestCache",
+    XIUS_PLAYER_AURA_UPDATED = "AuraCache",
+    XIUS_TARGET_CHANGED = "AuraCache",
+    XIUS_COMBAT_ENTER = "CombatGate",
+    XIUS_COMBAT_LEAVE = "CombatGate",
+}
+
 function XiusCore:RegisterCallback(event, owner, fn)
     if type(event) ~= "string" or event == "" or owner == nil or type(fn) ~= "function" then
         return false
+    end
+    -- Auto-boot the lazy producer service so subscribers never miss invalidation callbacks.
+    local producer = S.CALLBACK_PRODUCERS[event]
+    if producer and self.UseService then
+        self:UseService(producer)
     end
     self._callbacks = self._callbacks or {}
     local bucket = self._callbacks[event]
@@ -1622,6 +1652,27 @@ function S.MakeSecretValue()
         return S.Hidden(value)
     end
 
+    function api:IsSecretTable(value)
+        if issecrettable then
+            local ok, secret = pcall(issecrettable, value)
+            if ok and secret then
+                return true
+            end
+        end
+        return S.Hidden(value)
+    end
+
+    function api:SafeTable(value)
+        if value == nil or self:IsSecretTable(value) then
+            return nil
+        end
+        local ok, kind = pcall(type, value)
+        if not ok or kind ~= "table" then
+            return nil
+        end
+        return value
+    end
+
     function api:ReadableString(value, fallback)
         if self:IsSecret(value) then
             return fallback or ""
@@ -1922,7 +1973,7 @@ function S.TipChannel(name)
 end
 
 function S.DispatchTooltip(channel, tooltip, data)
-    if S.SkipTooltip(tooltip) then
+    if S.SkipTooltip(tooltip) or S.TooltipHasSecrets(tooltip) then
         return
     end
     local list = channel and channel.handlers
@@ -2095,6 +2146,1061 @@ function XiusCore:RemoveSpellTooltipHandler(id)
 end
 
 ---------------------------------------------------------------------------
+-- Secret-size guards — a frame whose size or text is secret must never be
+-- measured, resized, re-shown, or backdropped by addon code. Blizzard's
+-- BackdropTemplateMixin math on that frame would then run tainted and fail.
+---------------------------------------------------------------------------
+
+function S.SafeDimension(value, fallback)
+    local n = S.Num(value)
+    if n == nil or n ~= n then
+        return fallback
+    end
+    return n
+end
+
+function S.HasSecretBackdropMetrics(frame)
+    if type(frame) ~= "table" then
+        return true
+    end
+    if frame.GetWidth then
+        local ok, w = pcall(frame.GetWidth, frame)
+        w = ok and S.Num(w) or nil
+        if not w or w ~= w then
+            return true
+        end
+    end
+    if frame.GetHeight then
+        local ok, h = pcall(frame.GetHeight, frame)
+        h = ok and S.Num(h) or nil
+        if not h or h ~= h then
+            return true
+        end
+    end
+    if frame.GetEffectiveScale then
+        local ok, sc = pcall(frame.GetEffectiveScale, frame)
+        sc = ok and S.Num(sc) or nil
+        if not sc or sc ~= sc or sc <= 0 then
+            return true
+        end
+    end
+    return false
+end
+
+function S.IsBlizzardOwnedName(name)
+    if type(name) ~= "string" or name == "" then
+        return false
+    end
+    local exact = name == "GameTooltip" or name == "ItemRefTooltip"
+        or name == "PlayerFrame" or name == "TargetFrame" or name == "FocusFrame"
+        or name == "WorldMapFrame" or name == "QuestLogFrame"
+    if exact then
+        return true
+    end
+    return string.find(name, "NamePlate", 1, true) == 1
+        or string.find(name, "GameTooltip", 1, true) == 1
+        or string.find(name, "ItemRefTooltip", 1, true) == 1
+        or string.find(name, "PlayerFrame", 1, true) == 1
+        or string.find(name, "TargetFrame", 1, true) == 1
+        or string.find(name, "FocusFrame", 1, true) == 1
+end
+
+function S.GuardBackdrop(frame)
+    if type(frame) ~= "table" or frame._xiusBackdropGuarded then
+        return frame
+    end
+    frame._xiusBackdropGuarded = true
+    if type(frame.SetupTextureCoordinates) == "function" then
+        local origSetup = frame.SetupTextureCoordinates
+        frame.SetupTextureCoordinates = function(self, ...)
+            if S.HasSecretBackdropMetrics(self) then
+                return
+            end
+            return origSetup(self, ...)
+        end
+    end
+    if type(frame.OnBackdropSizeChanged) == "function" then
+        local origSize = frame.OnBackdropSizeChanged
+        frame.OnBackdropSizeChanged = function(self, ...)
+            if S.HasSecretBackdropMetrics(self) then
+                return
+            end
+            return origSize(self, ...)
+        end
+    end
+    return frame
+end
+
+function S.FrameHasSecrets(frame)
+    if type(frame) ~= "table" then
+        return true
+    end
+    if frame.IsForbidden then
+        local ok, forbidden = pcall(frame.IsForbidden, frame)
+        if not ok or S.Hidden(forbidden) or forbidden then
+            return true
+        end
+    end
+    if frame.HasSecretValues then
+        local ok, secret = pcall(frame.HasSecretValues, frame)
+        if not ok or S.Hidden(secret) or secret == true then
+            return true
+        end
+    end
+    if frame.GetWidth then
+        local ok, w = pcall(frame.GetWidth, frame)
+        if not ok or S.Hidden(w) then
+            return true
+        end
+    end
+    if frame.GetHeight then
+        local ok, h = pcall(frame.GetHeight, frame)
+        if not ok or S.Hidden(h) then
+            return true
+        end
+    end
+    if frame.GetEffectiveScale then
+        local ok, sc = pcall(frame.GetEffectiveScale, frame)
+        if not ok or S.Hidden(sc) then
+            return true
+        end
+    end
+    return false
+end
+
+function S.TooltipHasSecrets(tooltip)
+    if S.FrameHasSecrets(tooltip) then
+        return true
+    end
+    if not tooltip.NumLines or not tooltip.GetName then
+        return false
+    end
+    local okName, rawName = pcall(tooltip.GetName, tooltip)
+    local name = okName and S.Str(rawName) or nil
+    local okNum, rawNum = pcall(tooltip.NumLines, tooltip)
+    if not okNum or S.Hidden(rawNum) then
+        return true
+    end
+    local count = S.Num(rawNum) or 0
+    if not name or count <= 0 then
+        return false
+    end
+    for i = 1, count do
+        local left = _G[name .. "TextLeft" .. i]
+        local right = _G[name .. "TextRight" .. i]
+        if left and left.GetText then
+            local ok, text = pcall(left.GetText, left)
+            if not ok or S.Hidden(text) then
+                return true
+            end
+        end
+        if right and right.GetText then
+            local ok, text = pcall(right.GetText, right)
+            if not ok or S.Hidden(text) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function S.CanSkinFrame(frame)
+    if type(frame) ~= "table" then
+        return false
+    end
+    if frame.GetObjectType then
+        local ok, kind = pcall(frame.GetObjectType, frame)
+        kind = ok and S.Str(kind) or nil
+        -- Never SetBackdrop on GameTooltip / ItemRefTooltip (Backdrop.lua:226 secret width).
+        if not kind or kind == "GameTooltip" then
+            return false
+        end
+    end
+    if frame.GetName then
+        local okN, name = pcall(frame.GetName, frame)
+        name = okN and S.Str(name) or nil
+        if S.IsBlizzardOwnedName(name) then
+            return false
+        end
+    end
+    -- Reject opposing-anchor stretches relative to Blizzard frames whose geometry can become secret.
+    if frame.GetNumPoints and frame.GetPoint then
+        local okNP, numPts = pcall(frame.GetNumPoints, frame)
+        numPts = okNP and S.Num(numPts) or 0
+        if numPts >= 2 then
+            for i = 1, numPts do
+                local okP, _, rel = pcall(frame.GetPoint, frame, i)
+                if okP and type(rel) == "table" and rel ~= frame then
+                    local relName = rel.GetName and select(2, pcall(rel.GetName, rel))
+                    local relType = rel.GetObjectType and select(2, pcall(rel.GetObjectType, rel))
+                    if S.IsBlizzardOwnedName(S.Str(relName)) or S.Str(relType) == "GameTooltip" then
+                        return false
+                    end
+                end
+            end
+        end
+    end
+    if frame.IsProtected and InCombatLockdown then
+        local ok, protected = pcall(frame.IsProtected, frame)
+        local okLock, locked = pcall(InCombatLockdown)
+        if not ok or S.Hidden(protected) or (protected and (not okLock or S.Hidden(locked) or locked)) then
+            return false
+        end
+    end
+    if S.FrameHasSecrets(frame) then
+        return false
+    end
+    -- BackdropTemplateMixin does arithmetic on GetWidth/GetHeight/GetEffectiveScale; require readable positive sizes.
+    if frame.GetWidth then
+        local okW, w = pcall(frame.GetWidth, frame)
+        w = okW and S.Num(w) or nil
+        if not w or w ~= w or w <= 0 then
+            return false
+        end
+    end
+    if frame.GetHeight then
+        local okH, h = pcall(frame.GetHeight, frame)
+        h = okH and S.Num(h) or nil
+        if not h or h ~= h or h <= 0 then
+            return false
+        end
+    end
+    if frame.GetEffectiveScale then
+        local okS, sc = pcall(frame.GetEffectiveScale, frame)
+        sc = okS and S.Num(sc) or nil
+        if not sc or sc ~= sc or sc <= 0 then
+            return false
+        end
+    end
+    return true
+end
+
+function S.SafeTooltipShow(tooltip)
+    if type(tooltip) ~= "table" or not tooltip.Show then
+        return false
+    end
+    if S.TooltipHasSecrets(tooltip) then
+        return false
+    end
+    local ok = pcall(tooltip.Show, tooltip)
+    return ok and true or false
+end
+
+function XiusCore:SafeDimension(value, fallback)
+    return S.SafeDimension(value, fallback)
+end
+
+function XiusCore:FrameHasSecrets(frame)
+    return S.FrameHasSecrets(frame)
+end
+
+function XiusCore:TooltipHasSecrets(tooltip)
+    return S.TooltipHasSecrets(tooltip)
+end
+
+function XiusCore:CanSkinFrame(frame)
+    return S.CanSkinFrame(frame)
+end
+
+function XiusCore:GuardBackdrop(frame)
+    return S.GuardBackdrop(frame)
+end
+
+function XiusCore:SafeTooltipShow(tooltip)
+    return S.SafeTooltipShow(tooltip)
+end
+
+---------------------------------------------------------------------------
+-- ProfessionCache — learned professions & skill ranks, one coalesced scan
+---------------------------------------------------------------------------
+
+function S.BuildProfessions()
+    local bySkillLine = {}
+    local byName = {}
+    if GetProfessions and GetProfessionInfo then
+        local res = { pcall(GetProfessions) }
+        if res[1] then
+            for i = 2, 6 do
+                local idx = S.Num(res[i])
+                if idx then
+                    local ok, name, icon, rank, maxRank, _, _, skillLine = pcall(GetProfessionInfo, idx)
+                    if ok then
+                        local sl = S.Num(skillLine)
+                        local nm = S.Str(name)
+                        local rk = S.Num(rank) or 0
+                        local mx = S.Num(maxRank) or 0
+                        if sl then
+                            bySkillLine[sl] = { name = nm, icon = icon, rank = rk, maxRank = mx, skillLine = sl }
+                        end
+                        if nm then
+                            byName[nm:lower()] = { name = nm, icon = icon, rank = rk, maxRank = mx, skillLine = sl }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if GetNumSkillLines and GetSkillLineInfo then
+        local okN, num = pcall(GetNumSkillLines)
+        num = okN and S.Num(num) or 0
+        for i = 1, num do
+            local ok, name, isHeader, _, rank, _, _, maxRank = pcall(GetSkillLineInfo, i)
+            if ok and not isHeader then
+                local nm = S.Str(name)
+                if nm then
+                    local rk = S.Num(rank) or 0
+                    local mx = S.Num(maxRank) or 0
+                    local key = nm:lower()
+                    if not byName[key] then
+                        byName[key] = { name = nm, rank = rk, maxRank = mx }
+                    end
+                end
+            end
+        end
+    end
+    return {
+        bySkillLine = bySkillLine,
+        byName = byName,
+        time = (GetTime and S.Num(GetTime())) or 0,
+    }
+end
+
+function S.ProfKey(snap)
+    local parts = {}
+    for sl, info in pairs(snap.bySkillLine) do
+        parts[#parts + 1] = tostring(sl) .. ":" .. tostring(info.rank or 0)
+    end
+    for k, info in pairs(snap.byName) do
+        parts[#parts + 1] = k .. "=" .. tostring(info.rank or 0)
+    end
+    sort(parts)
+    return concat(parts, ";")
+end
+
+function S.ProfRebuild(state)
+    if state.rebuilding then
+        state.again = true
+        return
+    end
+    state.rebuilding = true
+    local snap = S.BuildProfessions()
+    local sig = S.ProfKey(snap)
+    local changed = state.sig ~= sig
+    state.snap = snap
+    state.sig = sig
+    state.rebuilding = false
+    if changed then
+        XiusCore:FireCallback("XIUS_PROFESSIONS_UPDATED", snap)
+    end
+    if state.again then
+        state.again = false
+        S.ProfSchedule(state)
+    end
+end
+
+function S.ProfSchedule(state)
+    if state.pending then
+        return
+    end
+    state.pending = true
+    S.After(0.2, function()
+        state.pending = false
+        S.ProfRebuild(state)
+    end)
+end
+
+function S.MakeProfessionCache()
+    local state = {
+        pending = false,
+        snap = nil,
+        sig = nil,
+        frame = CreateFrame("Frame"),
+    }
+    state.frame:SetScript("OnEvent", function()
+        S.ProfSchedule(state)
+    end)
+    S.Register(state.frame, {
+        "PLAYER_ENTERING_WORLD",
+        "SKILL_LINES_CHANGED",
+        "CHAT_MSG_SKILL",
+        "TRADE_SKILL_LIST_UPDATE",
+        "SPELLS_CHANGED",
+    })
+    S.ProfSchedule(state)
+    return {
+        frame = state.frame,
+        Get = function()
+            if not state.snap then
+                S.ProfRebuild(state)
+            end
+            return state.snap
+        end,
+        GetRank = function(_, skillLineID, fallbackName)
+            if not state.snap then
+                S.ProfRebuild(state)
+            end
+            local snap = state.snap
+            if not snap then
+                return 0, nil, 0
+            end
+            if skillLineID and snap.bySkillLine then
+                local info = snap.bySkillLine[skillLineID]
+                if info and info.rank and info.rank > 0 then
+                    return info.rank, info.name, info.maxRank or 0
+                end
+            end
+            if type(fallbackName) == "string" and fallbackName ~= "" and snap.byName then
+                local info = snap.byName[fallbackName:lower()]
+                if info and info.rank and info.rank > 0 then
+                    return info.rank, info.name, info.maxRank or 0
+                end
+            end
+            return 0, nil, 0
+        end,
+        Refresh = function()
+            S.ProfRebuild(state)
+            return state.snap
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- RosterBus — party/raid roster cache, secret-safe unit reads (reused pools)
+---------------------------------------------------------------------------
+
+function S.BuildRosterInto(state)
+    local members = state.members
+    local pool = state.memberPool
+    local byUnit = state.byUnit
+    S.Wipe(members)
+    S.Wipe(byUnit)
+
+    local inRaid = IsInRaid and S.Num(IsInRaid() and 1 or 0) == 1 or false
+    local inGroup = IsInGroup and S.Num(IsInGroup() and 1 or 0) == 1 or false
+    local count = (GetNumGroupMembers and S.Num(GetNumGroupMembers())) or 0
+    local n = 0
+
+    local function pushUnit(unit)
+        n = n + 1
+        local row = pool[n]
+        if not row then
+            row = {}
+            pool[n] = row
+        end
+        local okN, name = pcall(UnitName, unit)
+        local okG, guid = pcall(UnitGUID, unit)
+        local okC, _, classFile = pcall(UnitClass, unit)
+        row.unit = unit
+        row.name = okN and S.Str(name) or nil
+        row.guid = okG and S.Str(guid) or nil
+        row.class = okC and S.Str(classFile) or nil
+        members[n] = row
+        byUnit[unit] = row
+    end
+
+    if inRaid and count > 0 then
+        for i = 1, count do
+            local unit = "raid" .. i
+            if UnitExists and UnitExists(unit) and not (UnitIsUnit and UnitIsUnit(unit, "player")) then
+                pushUnit(unit)
+            end
+        end
+    elseif inGroup then
+        for i = 1, 4 do
+            local unit = "party" .. i
+            if UnitExists and UnitExists(unit) then
+                pushUnit(unit)
+            end
+        end
+    end
+
+    local snap = state.snap
+    snap.inRaid = inRaid
+    snap.inGroup = inGroup or inRaid
+    snap.count = count
+    snap.members = members
+    snap.byUnit = byUnit
+    snap.time = (GetTime and S.Num(GetTime())) or 0
+    return snap
+end
+
+function S.RosterRebuild(state)
+    if state.rebuilding then
+        state.again = true
+        return
+    end
+    state.rebuilding = true
+    state.snap = S.BuildRosterInto(state)
+    state.built = true
+    state.rebuilding = false
+    XiusCore:FireCallback("XIUS_ROSTER_UPDATED", state.snap)
+    if state.again then
+        state.again = false
+        S.RosterSchedule(state)
+    end
+end
+
+function S.RosterSchedule(state)
+    if state.pending then
+        return
+    end
+    state.pending = true
+    S.After(0.15, function()
+        state.pending = false
+        S.RosterRebuild(state)
+    end)
+end
+
+function S.MakeRosterBus()
+    local state = {
+        pending = false,
+        built = false,
+        members = {},
+        memberPool = {},
+        byUnit = {},
+        snap = { inRaid = false, inGroup = false, count = 0, members = {}, byUnit = {}, time = 0 },
+        frame = CreateFrame("Frame"),
+    }
+    state.frame:SetScript("OnEvent", function()
+        S.RosterSchedule(state)
+    end)
+    S.Register(state.frame, { "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "GROUP_JOINED", "GROUP_LEFT" })
+    S.RosterSchedule(state)
+    return {
+        frame = state.frame,
+        Get = function()
+            if not state.built then
+                S.RosterRebuild(state)
+            end
+            return state.snap
+        end,
+        IsInRaid = function()
+            if not state.built then
+                S.RosterRebuild(state)
+            end
+            return state.snap.inRaid
+        end,
+        IsInGroup = function()
+            if not state.built then
+                S.RosterRebuild(state)
+            end
+            return state.snap.inGroup
+        end,
+        GetCount = function()
+            if not state.built then
+                S.RosterRebuild(state)
+            end
+            return state.snap.count
+        end,
+        Refresh = function()
+            S.RosterRebuild(state)
+            return state.snap
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- SpellCache — debounced spellbook + talent rank index (single scan)
+---------------------------------------------------------------------------
+
+function S.BuildSpellsInto(state)
+    local spells = state.spells
+    local pool = state.spellPool
+    local byID = state.byID
+    local byName = state.byName
+    local talents = state.talents
+    S.Wipe(spells)
+    S.Wipe(byID)
+    S.Wipe(byName)
+    S.Wipe(talents)
+
+    local n = 0
+    local function pushSpell(spellID, subName)
+        spellID = S.Num(spellID)
+        if not spellID or spellID <= 0 or byID[spellID] then
+            return
+        end
+        local name, iconID, castTime
+        if C_Spell and C_Spell.GetSpellInfo then
+            local ok, info = pcall(C_Spell.GetSpellInfo, spellID)
+            if ok and type(info) == "table" and not S.Hidden(info) then
+                name = S.Str(info.name)
+                iconID = S.Num(info.iconID)
+                castTime = S.Num(info.castTime) or 0
+            end
+        end
+        if not name then
+            return
+        end
+        n = n + 1
+        local row = pool[n]
+        if not row then
+            row = {}
+            pool[n] = row
+        end
+        row.spellID = spellID
+        row.name = name
+        row.subName = S.Str(subName) or ""
+        row.iconID = iconID
+        row.castTime = castTime or 0
+        spells[n] = row
+        byID[spellID] = row
+        byName[name] = row
+    end
+
+    local scanned = false
+    if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookSkillLineInfo and C_SpellBook.GetSpellBookItemInfo then
+        local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or 0
+        local spellType = (Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell) or 1
+        local okN, rawLines = pcall(C_SpellBook.GetNumSpellBookSkillLines)
+        local numLines = okN and S.Num(rawLines) or 0
+        if numLines > 0 then
+            scanned = true
+            for line = 1, numLines do
+                local okL, lineInfo = pcall(C_SpellBook.GetSpellBookSkillLineInfo, line)
+                if okL and type(lineInfo) == "table" and not S.Hidden(lineInfo) then
+                    local offSpec = S.Num(lineInfo.offSpecID)
+                    if not offSpec or offSpec == 0 then
+                        local offset = S.Num(lineInfo.itemIndexOffset) or 0
+                        local count = S.Num(lineInfo.numSpellBookItems) or 0
+                        for slot = offset + 1, offset + count do
+                            local okI, itemInfo = pcall(C_SpellBook.GetSpellBookItemInfo, slot, bank)
+                            if okI and type(itemInfo) == "table" and not S.Hidden(itemInfo) then
+                                local it = itemInfo.itemType
+                                local passive = itemInfo.isPassive
+                                if not S.Hidden(it) and it == spellType and not S.Hidden(passive) and not passive then
+                                    pushSpell(itemInfo.spellID, itemInfo.subName)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if not scanned and GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemInfo then
+        local okT, numTabs = pcall(GetNumSpellTabs)
+        numTabs = okT and S.Num(numTabs) or 0
+        for tab = 1, numTabs do
+            local okTab, _, _, offset, numSpells, _, offSpecID = pcall(GetSpellTabInfo, tab)
+            if okTab and (not offSpecID or offSpecID == 0) then
+                offset = S.Num(offset) or 0
+                numSpells = S.Num(numSpells) or 0
+                for slot = offset + 1, offset + numSpells do
+                    local okI, skillType, spellID = pcall(GetSpellBookItemInfo, slot, "spell")
+                    if okI and skillType == "SPELL" and spellID then
+                        local passive = false
+                        if IsPassiveSpell then
+                            local okP, rawP = pcall(IsPassiveSpell, slot, "spell")
+                            passive = okP and not S.Hidden(rawP) and rawP and true or false
+                        end
+                        if not passive then
+                            local subName
+                            if GetSpellBookItemName then
+                                local okNm, _, sub = pcall(GetSpellBookItemName, slot, "spell")
+                                if okNm then subName = sub end
+                            end
+                            pushSpell(spellID, subName)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Scan talent ranks once into talents[name] = rank.
+    if GetNumTalentTabs and GetNumTalents and GetTalentInfo then
+        local okTabs, numTabs = pcall(GetNumTalentTabs)
+        numTabs = okTabs and S.Num(numTabs) or 0
+        for t = 1, numTabs do
+            local okNum, numTalents = pcall(GetNumTalents, t)
+            numTalents = okNum and S.Num(numTalents) or 0
+            for i = 1, numTalents do
+                local okInfo, tName, _, _, _, rank = pcall(GetTalentInfo, t, i)
+                if okInfo then
+                    local nm = S.Str(tName)
+                    local rk = S.Num(rank)
+                    if nm and rk then
+                        talents[nm] = rk
+                    end
+                end
+            end
+        end
+    end
+
+    local snap = state.snap
+    snap.spells = spells
+    snap.byID = byID
+    snap.byName = byName
+    snap.talents = talents
+    snap.count = n
+    snap.time = (GetTime and S.Num(GetTime())) or 0
+    return snap
+end
+
+function S.SpellRebuild(state)
+    if state.rebuilding then
+        state.again = true
+        return
+    end
+    state.rebuilding = true
+    state.snap = S.BuildSpellsInto(state)
+    state.built = true
+    state.rebuilding = false
+    XiusCore:FireCallback("XIUS_SPELLS_UPDATED", state.snap)
+    if state.again then
+        state.again = false
+        S.SpellSchedule(state)
+    end
+end
+
+function S.SpellSchedule(state)
+    if state.pending then
+        return
+    end
+    state.pending = true
+    S.After(0.15, function()
+        state.pending = false
+        S.SpellRebuild(state)
+    end)
+end
+
+function S.MakeSpellCache()
+    local state = {
+        pending = false,
+        built = false,
+        spells = {},
+        spellPool = {},
+        byID = {},
+        byName = {},
+        talents = {},
+        snap = { spells = {}, byID = {}, byName = {}, talents = {}, count = 0, time = 0 },
+        frame = CreateFrame("Frame"),
+    }
+    state.frame:SetScript("OnEvent", function()
+        S.SpellSchedule(state)
+    end)
+    S.Register(state.frame, {
+        "PLAYER_ENTERING_WORLD",
+        "SPELLS_CHANGED",
+        "LEARNED_SPELL_IN_TAB",
+        "CHARACTER_POINTS_CHANGED",
+        "PLAYER_TALENT_UPDATE",
+        "ACTIVE_TALENT_GROUP_CHANGED",
+        "PLAYER_LEVEL_UP",
+    })
+    S.SpellSchedule(state)
+    return {
+        frame = state.frame,
+        Get = function()
+            if not state.built then
+                S.SpellRebuild(state)
+            end
+            return state.snap
+        end,
+        GetTalentRank = function(_, talentName)
+            if not state.built then
+                S.SpellRebuild(state)
+            end
+            return (talentName and state.talents[talentName]) or 0
+        end,
+        GetSpell = function(_, spellID)
+            if not state.built then
+                S.SpellRebuild(state)
+            end
+            return spellID and state.byID[spellID] or nil
+        end,
+        GetSpellByName = function(_, name)
+            if not state.built then
+                S.SpellRebuild(state)
+            end
+            return name and state.byName[name] or nil
+        end,
+        Refresh = function()
+            S.SpellRebuild(state)
+            return state.snap
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- QuestCache — debounced quest log snapshot (single coalesced 0.15s scan)
+---------------------------------------------------------------------------
+
+function S.BuildQuestsInto(state)
+    local entries = state.entries
+    local pool = state.entryPool
+    local byID = state.byID
+    S.Wipe(entries)
+    S.Wipe(byID)
+
+    local QL = C_QuestLog
+    local num = 0
+    if QL and QL.GetNumQuestLogEntries then
+        local ok, n = pcall(QL.GetNumQuestLogEntries)
+        num = ok and S.Num(n) or 0
+    end
+
+    local count = 0
+    for i = 1, num do
+        local questID, title, level, isComplete, isHeader, isHidden
+        if QL and QL.GetInfo then
+            local ok, info = pcall(QL.GetInfo, i)
+            if ok and type(info) == "table" and not S.Hidden(info) then
+                isHeader = (not S.Hidden(info.isHeader)) and info.isHeader or false
+                isHidden = (not S.Hidden(info.isHidden)) and info.isHidden or false
+                questID = S.Num(info.questID)
+                title = S.Str(info.title)
+                level = S.Num(info.level) or S.Num(info.difficultyLevel) or 0
+                if not isHeader and not isHidden and questID and questID > 0 and QL.IsComplete then
+                    local okC, done = pcall(QL.IsComplete, questID)
+                    isComplete = okC and not S.Hidden(done) and done and true or false
+                end
+            end
+        end
+        if not isHeader and not isHidden and questID and questID > 0 then
+            count = count + 1
+            local row = pool[count]
+            if not row then
+                row = {}
+                pool[count] = row
+            end
+            row.questID = questID
+            row.index = i
+            row.title = title or ""
+            row.level = level or 0
+            row.isComplete = isComplete and true or false
+            entries[count] = row
+            byID[questID] = row
+        end
+    end
+
+    local snap = state.snap
+    snap.entries = entries
+    snap.byID = byID
+    snap.count = count
+    snap.time = (GetTime and S.Num(GetTime())) or 0
+    return snap
+end
+
+function S.QuestRebuild(state)
+    if state.rebuilding then
+        state.again = true
+        return
+    end
+    state.rebuilding = true
+    state.snap = S.BuildQuestsInto(state)
+    state.built = true
+    state.rebuilding = false
+    XiusCore:FireCallback("XIUS_QUESTLOG_UPDATED", state.snap)
+    if state.again then
+        state.again = false
+        S.QuestSchedule(state)
+    end
+end
+
+function S.QuestSchedule(state)
+    if state.pending then
+        return
+    end
+    state.pending = true
+    S.After(0.15, function()
+        state.pending = false
+        S.QuestRebuild(state)
+    end)
+end
+
+function S.MakeQuestCache()
+    local state = {
+        pending = false,
+        built = false,
+        entries = {},
+        entryPool = {},
+        byID = {},
+        snap = { entries = {}, byID = {}, count = 0, time = 0 },
+        frame = CreateFrame("Frame"),
+    }
+    state.frame:SetScript("OnEvent", function(_, event, unit)
+        if event == "UNIT_QUEST_LOG_CHANGED" and unit ~= nil and (S.Hidden(unit) or unit ~= "player") then
+            return
+        end
+        S.QuestSchedule(state)
+    end)
+    S.Register(state.frame, {
+        "PLAYER_ENTERING_WORLD",
+        "QUEST_LOG_UPDATE",
+        "QUEST_ACCEPTED",
+        "QUEST_REMOVED",
+        "UNIT_QUEST_LOG_CHANGED",
+    })
+    S.QuestSchedule(state)
+    return {
+        frame = state.frame,
+        Get = function()
+            if not state.built then
+                S.QuestRebuild(state)
+            end
+            return state.snap
+        end,
+        GetByID = function(_, questID)
+            if not state.built then
+                S.QuestRebuild(state)
+            end
+            return questID and state.byID[questID] or nil
+        end,
+        IsOnQuest = function(_, questID)
+            if not state.built then
+                S.QuestRebuild(state)
+            end
+            return (questID and state.byID[questID]) ~= nil
+        end,
+        Refresh = function()
+            S.QuestRebuild(state)
+            return state.snap
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- AuraCache — zero-alloc player helpful buffs & target player debuffs
+---------------------------------------------------------------------------
+
+function S.ScanPlayerAuras(state)
+    local byID = state.playerByID
+    local byName = state.playerByName
+    S.Wipe(byID)
+    S.Wipe(byName)
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        for i = 1, 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or aura == nil then
+                break
+            end
+            if type(aura) == "table" and not S.Hidden(aura) then
+                local sid = S.Num(aura.spellId)
+                local nm = S.Str(aura.name)
+                if sid then
+                    byID[sid] = true
+                end
+                if nm then
+                    byName[nm] = true
+                end
+            end
+        end
+    end
+    state.playerDirty = false
+end
+
+function S.ScanTargetPlayerDebuffs(state)
+    local list = state.targetDebuffs
+    local pool = state.debuffPool
+    S.Wipe(list)
+    local n = 0
+    if UnitExists and UnitExists("target") and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        for i = 1, 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "target", i, "HARMFUL|PLAYER")
+            if not ok or type(aura) ~= "table" then
+                break
+            end
+            if not S.Hidden(aura) then
+                local nm = S.Str(aura.name)
+                local expTime = S.Num(aura.expirationTime)
+                local dur = S.Num(aura.duration) or 0
+                local sid = S.Num(aura.spellId)
+                if nm and expTime then
+                    n = n + 1
+                    local row = pool[n]
+                    if not row then
+                        row = {}
+                        pool[n] = row
+                    end
+                    row.name = nm
+                    row.spellId = sid
+                    row.expirationTime = expTime
+                    row.duration = dur
+                    list[n] = row
+                end
+            end
+        end
+    end
+    state.targetDirty = false
+    return list
+end
+
+function S.MakeAuraCache()
+    local state = {
+        playerDirty = true,
+        targetDirty = true,
+        playerByID = {},
+        playerByName = {},
+        targetDebuffs = {},
+        debuffPool = {},
+        frame = CreateFrame("Frame"),
+    }
+    state.frame:SetScript("OnEvent", function(_, event, unit)
+        if event == "UNIT_AURA" then
+            if S.Hidden(unit) then
+                return
+            end
+            if unit == "player" then
+                state.playerDirty = true
+                XiusCore:FireCallback("XIUS_PLAYER_AURA_UPDATED")
+            elseif unit == "target" then
+                state.targetDirty = true
+            end
+        elseif event == "PLAYER_TARGET_CHANGED" then
+            state.targetDirty = true
+            XiusCore:FireCallback("XIUS_TARGET_CHANGED")
+        else
+            state.playerDirty = true
+            state.targetDirty = true
+        end
+    end)
+    S.Register(state.frame, { "PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED" })
+    if state.frame.RegisterUnitEvent then
+        pcall(state.frame.RegisterUnitEvent, state.frame, "UNIT_AURA", "player", "target")
+    else
+        pcall(state.frame.RegisterEvent, state.frame, "UNIT_AURA")
+    end
+    return {
+        frame = state.frame,
+        HasPlayerAura = function(_, spellID, fallbackName)
+            if state.playerDirty then
+                S.ScanPlayerAuras(state)
+            end
+            if spellID and state.playerByID[spellID] then
+                return true
+            end
+            if fallbackName and state.playerByName[fallbackName] then
+                return true
+            end
+            return false
+        end,
+        GetPlayerAuras = function()
+            if state.playerDirty then
+                S.ScanPlayerAuras(state)
+            end
+            return state.playerByID, state.playerByName
+        end,
+        GetTargetPlayerDebuffs = function()
+            if state.targetDirty then
+                S.ScanTargetPlayerDebuffs(state)
+            end
+            return state.targetDebuffs
+        end,
+        Refresh = function(_, unit)
+            if not unit or unit == "player" then
+                S.ScanPlayerAuras(state)
+            end
+            if not unit or unit == "target" then
+                S.ScanTargetPlayerDebuffs(state)
+            end
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
 -- Names other addons can share, and the dormant factories
 ---------------------------------------------------------------------------
 
@@ -2106,6 +3212,11 @@ XiusCore.Service = {
     SecretValue = "SecretValue",
     CombatGate = "CombatGate",
     ZoneBus = "ZoneBus",
+    ProfessionCache = "ProfessionCache",
+    RosterBus = "RosterBus",
+    SpellCache = "SpellCache",
+    QuestCache = "QuestCache",
+    AuraCache = "AuraCache",
 }
 
 XiusCore.Callback = {
@@ -2113,6 +3224,12 @@ XiusCore.Callback = {
     Gear = "XIUS_GEAR_UPDATED",
     Spec = "XIUS_SPEC_UPDATED",
     Zone = "XIUS_ZONE_UPDATED",
+    Professions = "XIUS_PROFESSIONS_UPDATED",
+    Roster = "XIUS_ROSTER_UPDATED",
+    Spells = "XIUS_SPELLS_UPDATED",
+    QuestLog = "XIUS_QUESTLOG_UPDATED",
+    PlayerAura = "XIUS_PLAYER_AURA_UPDATED",
+    TargetChanged = "XIUS_TARGET_CHANGED",
     CombatEnter = "XIUS_COMBAT_ENTER",
     CombatLeave = "XIUS_COMBAT_LEAVE",
     OpenInstanceBoss = "XIUS_OPEN_INSTANCE_BOSS",
@@ -2126,3 +3243,8 @@ XiusCore:RegisterService("TooltipBus", S.MakeTooltipBus)
 XiusCore:RegisterService("SecretValue", S.MakeSecretValue)
 XiusCore:RegisterService("CombatGate", S.MakeCombatGate)
 XiusCore:RegisterService("ZoneBus", S.MakeZoneBus)
+XiusCore:RegisterService("ProfessionCache", S.MakeProfessionCache)
+XiusCore:RegisterService("RosterBus", S.MakeRosterBus)
+XiusCore:RegisterService("SpellCache", S.MakeSpellCache)
+XiusCore:RegisterService("QuestCache", S.MakeQuestCache)
+XiusCore:RegisterService("AuraCache", S.MakeAuraCache)

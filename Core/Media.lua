@@ -1,36 +1,72 @@
 local addonName, ns = ...
 
 --[[
-    Flat dark styling shared by the options window, minimap button, and movers.
+    Authentic Blizzard Default UI styling & shared widget factories (XiusCore.UI / XiusUI.Media)
+    shared across all 8 Xius addons for WoW: Forever (16001).
 ]]
 
 local type = type
 local pcall = pcall
+local tostring = tostring
+local math_max = math.max
+local math_floor = math.floor
 
 local Media = {}
 XiusUI.Media = Media
 
-Media.bg = { 11 / 255, 12 / 255, 15 / 255, 0.98 }
-Media.border = { 42 / 255, 47 / 255, 61 / 255, 1 }
-Media.sidebar = { 15 / 255, 17 / 255, 22 / 255, 1 }
-Media.panel = { 20 / 255, 23 / 255, 31 / 255, 1 }
-Media.raised = { 27 / 255, 31 / 255, 42 / 255, 1 }
-Media.headerBar = { 22 / 255, 25 / 255, 34 / 255, 1 }
-Media.menuBg = { 11 / 255, 12 / 255, 15 / 255, 0.98 }
-Media.menuBorder = { 42 / 255, 47 / 255, 61 / 255, 1 }
+Media.bg = { 0.06, 0.06, 0.08, 0.92 }
+Media.hudBg = { 0.06, 0.06, 0.08, 0.82 }
+Media.border = { 1.0, 0.82, 0.35, 0.95 }
+Media.borderDim = { 0.72, 0.58, 0.24, 0.85 }
+Media.sidebar = { 0.06, 0.06, 0.08, 0.88 }
+Media.panel = { 0.06, 0.06, 0.08, 0.88 }
+Media.raised = { 0.11, 0.10, 0.09, 0.95 }
+Media.headerBar = { 0.09, 0.08, 0.07, 0.95 }
+Media.menuBg = { 0.06, 0.06, 0.08, 0.96 }
+Media.menuBorder = { 1.0, 0.82, 0.35, 0.95 }
 Media.text = { 1, 1, 1, 1 }
-Media.muted = { 184 / 255, 192 / 255, 208 / 255, 1 }
-Media.accent = { 229 / 255, 169 / 255, 60 / 255, 1 }
-Media.hover = { 245 / 255, 196 / 255, 99 / 255, 1 }
+Media.muted = { 0.82, 0.82, 0.85, 1 }
+Media.accent = { 1.0, 0.82, 0.0, 1 }
+Media.hover = { 1.0, 0.92, 0.45, 1 }
 Media.white = "Interface\\Buttons\\WHITE8X8"
+Media.statusBar = "Interface\\TargetingFrame\\UI-StatusBar"
+Media.dialogBg = "Interface\\DialogFrame\\UI-DialogBox-Background"
+Media.dialogBorder = "Interface\\DialogFrame\\UI-DialogBox-Border"
+Media.tooltipBorder = "Interface\\Tooltips\\UI-Tooltip-Border"
 Media.font = "Fonts\\FRIZQT__.TTF"
 
 Media.backdrop = {
+    bgFile = Media.dialogBg,
+    edgeFile = Media.tooltipBorder,
+    tile = true,
+    tileSize = 32,
+    edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+}
+
+Media.dialogBackdrop = {
+    bgFile = Media.dialogBg,
+    edgeFile = Media.dialogBorder,
+    tile = true,
+    tileSize = 32,
+    edgeSize = 16,
+    insets = { left = 4, right = 4, top = 4, bottom = 4 },
+}
+
+Media.hudBackdrop10 = {
     bgFile = Media.white,
-    edgeFile = Media.white,
+    edgeFile = Media.tooltipBorder,
     tile = false,
-    edgeSize = 1,
-    insets = { left = 1, right = 1, top = 1, bottom = 1 },
+    edgeSize = 10,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+}
+
+Media.hudBackdrop12 = {
+    bgFile = Media.white,
+    edgeFile = Media.tooltipBorder,
+    tile = false,
+    edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
 }
 
 function Media:Template()
@@ -152,7 +188,17 @@ function Media:Paint(frame, bg, border)
     end
     local fill = bg or self.bg
     local edge = border or self.border
-    if frame.SetBackdrop then
+    local canSkin = true
+    if XiusUI.UI and XiusUI.UI.CanSkin then
+        canSkin = XiusUI.UI.CanSkin(frame) and true or false
+    elseif XiusCore and XiusCore.CanSkinFrame then
+        canSkin = XiusCore:CanSkinFrame(frame) and true or false
+    end
+    -- Prefer texture edges when the frame cannot be safely backdropped (secret width / GameTooltip).
+    if canSkin and frame.SetBackdrop then
+        if XiusUI.UI and XiusUI.UI.GuardBackdrop then
+            XiusUI.UI.GuardBackdrop(frame)
+        end
         frame:SetBackdrop(self.backdrop)
         frame:SetBackdropColor(fill[1], fill[2], fill[3], fill[4] or 1)
         frame:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 1)
@@ -177,4 +223,381 @@ function Media:Solid(parent, layer, r, g, b, a)
     tex:SetTexture(self.white)
     tex:SetVertexColor(r, g, b, a or 1)
     return tex
+end
+
+----------------------------------------------------------------------
+-- Centralized Blizzard Default UI Chrome & Widget Factories (XiusCore.UI)
+----------------------------------------------------------------------
+
+local UI = XiusUI.UI or {}
+XiusUI.UI = UI
+ns.UI = UI
+
+UI.STATUSBAR = Media.statusBar
+UI.DIALOG_BG = Media.dialogBg
+UI.DIALOG_BORDER = Media.dialogBorder
+UI.TOOLTIP_BORDER = Media.tooltipBorder
+UI.HUD_BG = Media.hudBg
+UI.GOLD_BORDER = Media.border
+UI.GOLD_DIM = Media.borderDim
+UI.GOLD_TEXT = Media.accent
+
+-- Backdrops go only on plain addon frames with readable sizes. GameTooltip,
+-- protected frames, and secret-sized widgets are refused so Blizzard's
+-- BackdropTemplateMixin never does size math on a secret width.
+local function HasSecretMetric(frame)
+    if type(frame) ~= "table" then
+        return true
+    end
+    if frame.GetWidth then
+        local ok, w = pcall(frame.GetWidth, frame)
+        if not ok or (issecretvalue and issecretvalue(w)) or type(w) ~= "number" or w ~= w then
+            return true
+        end
+    end
+    if frame.GetHeight then
+        local ok, h = pcall(frame.GetHeight, frame)
+        if not ok or (issecretvalue and issecretvalue(h)) or type(h) ~= "number" or h ~= h then
+            return true
+        end
+    end
+    if frame.GetEffectiveScale then
+        local ok, sc = pcall(frame.GetEffectiveScale, frame)
+        if not ok or (issecretvalue and issecretvalue(sc)) or type(sc) ~= "number" or sc ~= sc or sc <= 0 then
+            return true
+        end
+    end
+    return false
+end
+
+function UI.GuardBackdrop(frame)
+    if type(frame) ~= "table" or frame._xiusBackdropGuarded then
+        return frame
+    end
+    if XiusCore and XiusCore.GuardBackdrop then
+        return XiusCore:GuardBackdrop(frame)
+    end
+    frame._xiusBackdropGuarded = true
+    if type(frame.SetupTextureCoordinates) == "function" then
+        local origSetup = frame.SetupTextureCoordinates
+        frame.SetupTextureCoordinates = function(self, ...)
+            if HasSecretMetric(self) then
+                return
+            end
+            return origSetup(self, ...)
+        end
+    end
+    if type(frame.OnBackdropSizeChanged) == "function" then
+        local origSize = frame.OnBackdropSizeChanged
+        frame.OnBackdropSizeChanged = function(self, ...)
+            if HasSecretMetric(self) then
+                return
+            end
+            return origSize(self, ...)
+        end
+    end
+    return frame
+end
+
+function UI.CanSkin(frame)
+    if type(frame) ~= "table" then
+        return false
+    end
+    if XiusCore and XiusCore.CanSkinFrame then
+        return XiusCore:CanSkinFrame(frame)
+    end
+    if frame.GetObjectType then
+        local ok, kind = pcall(frame.GetObjectType, frame)
+        if not ok or kind == "GameTooltip" then
+            return false
+        end
+    end
+    return true
+end
+
+function UI.ApplyDialogBackdrop(frame, useDialogBorder, alpha)
+    if not UI.CanSkin(frame) then
+        Media:Paint(frame, { 0.06, 0.06, 0.08, alpha or 0.94 }, Media.border)
+        return false
+    end
+    -- Never Mixin BackdropTemplate onto plain frames: Mixined frames later stretched
+    -- across secret Blizzard widths trip Backdrop.lua:226 under addon taint.
+    if not frame.SetBackdrop then
+        Media:Paint(frame, { 0.06, 0.06, 0.08, alpha or 0.94 }, Media.border)
+        return false
+    end
+    UI.GuardBackdrop(frame)
+    local bd = useDialogBorder and Media.dialogBackdrop or Media.backdrop
+    frame:SetBackdrop(bd)
+    frame:SetBackdropColor(0.06, 0.06, 0.08, alpha or 0.94)
+    local edge = Media.border
+    frame:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 0.95)
+    return true
+end
+
+function UI.ApplyHudBackdrop(frame, edgeSize, bgAlpha, borderColor)
+    if not UI.CanSkin(frame) then
+        Media:Paint(frame, { 0.06, 0.06, 0.08, bgAlpha or 0.82 }, borderColor or Media.border)
+        return false
+    end
+    if not frame.SetBackdrop then
+        Media:Paint(frame, { 0.06, 0.06, 0.08, bgAlpha or 0.82 }, borderColor or Media.border)
+        return false
+    end
+    UI.GuardBackdrop(frame)
+    local bd = (edgeSize and edgeSize <= 10) and Media.hudBackdrop10 or Media.hudBackdrop12
+    frame:SetBackdrop(bd)
+    frame:SetBackdropColor(0.06, 0.06, 0.08, bgAlpha or 0.82)
+    local bc = borderColor or Media.border
+    frame:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 0.95)
+    return true
+end
+
+function UI.StyleStatusBar(bar, r, g, b, a)
+    if not bar then
+        return bar
+    end
+    if bar.SetStatusBarTexture then
+        bar:SetStatusBarTexture(Media.statusBar)
+    elseif bar.SetTexture then
+        bar:SetTexture(Media.statusBar)
+    end
+    if r and g and b then
+        if bar.SetStatusBarColor then
+            bar:SetStatusBarColor(r, g, b, a or 1)
+        elseif bar.SetVertexColor then
+            bar:SetVertexColor(r, g, b, a or 1)
+        end
+    end
+    return bar
+end
+
+function UI.StyleHudText(fs, fontObj, size, r, g, b)
+    if not fs then
+        return fs
+    end
+    local fo = fontObj or GameFontHighlightSmall or NumberFontNormal
+    if fo and fs.SetFontObject then
+        pcall(fs.SetFontObject, fs, fo)
+    end
+    if size and fs.GetFont and fs.SetFont then
+        local ok, face, _, flags = pcall(fs.GetFont, fs)
+        if ok and type(face) == "string" and face ~= "" then
+            pcall(fs.SetFont, fs, face, size, flags or "")
+        end
+    end
+    if fs.SetShadowColor then
+        pcall(fs.SetShadowColor, fs, 0, 0, 0, 1)
+    end
+    if fs.SetShadowOffset then
+        pcall(fs.SetShadowOffset, fs, 1, -1)
+    end
+    if r and g and b and fs.SetTextColor then
+        pcall(fs.SetTextColor, fs, r, g, b, 1)
+    end
+    return fs
+end
+
+function UI.CreateButton(parent, text, width, height, onClick)
+    local btn
+    local ok = pcall(function()
+        btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    end)
+    if not ok or not btn then
+        btn = CreateFrame("Button", nil, parent)
+        if btn.SetNormalTexture then
+            btn:SetNormalTexture("Interface\\Buttons\\UI-Panel-Button-Up")
+            btn:SetPushedTexture("Interface\\Buttons\\UI-Panel-Button-Down")
+            btn:SetHighlightTexture("Interface\\Buttons\\UI-Panel-Button-Highlight", "ADD")
+            btn:SetDisabledTexture("Interface\\Buttons\\UI-Panel-Button-Disabled")
+        end
+        local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        fs:SetPoint("CENTER", 0, 0)
+        btn:SetFontString(fs)
+    end
+    btn:SetSize(width or 110, height or 22)
+    if text ~= nil and btn.SetText then
+        btn:SetText(tostring(text))
+    end
+    local fs = (btn.GetFontString and btn:GetFontString()) or btn.Text
+    if fs then
+        if fs.SetShadowColor then pcall(fs.SetShadowColor, fs, 0, 0, 0, 1) end
+        if fs.SetShadowOffset then pcall(fs.SetShadowOffset, fs, 1, -1) end
+    end
+    if type(onClick) == "function" then
+        btn:SetScript("OnClick", onClick)
+    end
+    return btn
+end
+
+function UI.CreateCloseButton(parent, onClick)
+    local btn
+    local ok = pcall(function()
+        btn = CreateFrame("Button", nil, parent, "UIPanelCloseButton")
+    end)
+    if not ok or not btn then
+        btn = UI.CreateButton(parent, "X", 22, 22, onClick)
+    elseif type(onClick) == "function" then
+        btn:SetScript("OnClick", onClick)
+    end
+    return btn
+end
+
+function UI.CreateCheckbox(parent, label)
+    local box
+    local ok = pcall(function()
+        box = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    end)
+    if not ok or not box then
+        box = CreateFrame("CheckButton", nil, parent)
+    end
+    box:SetSize(24, 24)
+    local lbl = box.Text or box.text
+    if lbl and label then
+        lbl:SetText(tostring(label))
+    end
+    return box
+end
+
+function UI.CreateSlider(parent, minV, maxV, step)
+    local slider
+    local ok = pcall(function()
+        slider = CreateFrame("Slider", nil, parent, "OptionsSliderTemplate")
+    end)
+    if not ok or not slider then
+        slider = CreateFrame("Slider", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        slider:SetOrientation("HORIZONTAL")
+        slider:SetSize(140, 17)
+        UI.GuardBackdrop(slider)
+        if UI.CanSkin(slider) and slider.SetBackdrop then
+            slider:SetBackdrop({
+                bgFile = "Interface\\Buttons\\UI-SliderBar-Background",
+                edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
+                tile = true,
+                tileSize = 8,
+                edgeSize = 8,
+                insets = { left = 3, right = 3, top = 6, bottom = 6 },
+            })
+        end
+        slider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+    end
+    slider:SetSize(140, 17)
+    slider:SetMinMaxValues(minV or 0, maxV or 100)
+    if slider.SetValueStep then
+        pcall(slider.SetValueStep, slider, step or 1)
+    end
+    if slider.SetObeyStepOnDrag then
+        pcall(slider.SetObeyStepOnDrag, slider, true)
+    end
+    return slider
+end
+
+function UI.CreateDropdownBox(parent, width, height)
+    local btn = CreateFrame("Button", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    btn:SetSize(width or 180, height or 24)
+    UI.GuardBackdrop(btn)
+    UI.ApplyDialogBackdrop(btn, false, 0.94)
+    local caption = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    caption:SetPoint("LEFT", btn, "LEFT", 8, 0)
+    caption:SetPoint("RIGHT", btn, "RIGHT", -24, 0)
+    caption:SetJustifyH("LEFT")
+    caption:SetWordWrap(false)
+    UI.StyleHudText(caption, GameFontHighlightSmall, 11, 0.95, 0.95, 0.95)
+    btn.caption = caption
+
+    local arrow = btn:CreateTexture(nil, "ARTWORK")
+    arrow:SetSize(18, 18)
+    arrow:SetPoint("RIGHT", btn, "RIGHT", -3, 0)
+    arrow:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
+    btn.arrow = arrow
+
+    local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints(arrow)
+    hl:SetTexture("Interface\\Buttons\\UI-Common-MouseHilight")
+    hl:SetBlendMode("ADD")
+    return btn
+end
+
+function UI.StyleNavTab(btn, active, hovered)
+    if not btn then
+        return
+    end
+    if not btn._xiusTabStyled then
+        btn._xiusTabStyled = true
+        UI.ApplyHudBackdrop(btn, 10, 0.88, Media.borderDim)
+        local mark = btn:CreateTexture(nil, "OVERLAY")
+        mark:SetHeight(2)
+        mark:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 3, 2)
+        mark:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -3, 2)
+        mark:SetTexture(Media.white)
+        mark:SetVertexColor(1.0, 0.82, 0.0, 1.0)
+        mark:Hide()
+        btn._xiusTabMark = mark
+    end
+    local fs = (btn.GetFontString and btn:GetFontString()) or btn.Label or btn.Text or btn.label
+    if active then
+        if btn.SetBackdropColor then btn:SetBackdropColor(0.18, 0.14, 0.06, 0.96) end
+        if btn.SetBackdropBorderColor then btn:SetBackdropBorderColor(1.0, 0.82, 0.20, 1.0) end
+        if btn._xiusTabMark then btn._xiusTabMark:Show() end
+        if fs then UI.StyleHudText(fs, GameFontNormalSmall, nil, 1.0, 0.82, 0.0) end
+    elseif hovered then
+        if btn.SetBackdropColor then btn:SetBackdropColor(0.12, 0.11, 0.09, 0.95) end
+        if btn.SetBackdropBorderColor then btn:SetBackdropBorderColor(0.92, 0.76, 0.30, 0.95) end
+        if btn._xiusTabMark then btn._xiusTabMark:Hide() end
+        if fs then UI.StyleHudText(fs, GameFontNormalSmall, nil, 1.0, 0.95, 0.72) end
+    else
+        if btn.SetBackdropColor then btn:SetBackdropColor(0.05, 0.05, 0.07, 0.86) end
+        if btn.SetBackdropBorderColor then btn:SetBackdropBorderColor(0.55, 0.44, 0.18, 0.75) end
+        if btn._xiusTabMark then btn._xiusTabMark:Hide() end
+        if fs then UI.StyleHudText(fs, GameFontNormalSmall, nil, 0.85, 0.85, 0.88) end
+    end
+end
+
+function UI.AddSectionHeader(parent, text, yOffset)
+    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    fs:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, yOffset or -8)
+    fs:SetText(tostring(text or ""))
+    fs:SetTextColor(1.0, 0.82, 0.0, 1)
+    if fs.SetShadowColor then pcall(fs.SetShadowColor, fs, 0, 0, 0, 1) end
+    if fs.SetShadowOffset then pcall(fs.SetShadowOffset, fs, 1, -1) end
+    local line = parent:CreateTexture(nil, "ARTWORK")
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT", fs, "BOTTOMLEFT", 0, -4)
+    line:SetPoint("RIGHT", parent, "RIGHT", -12, 0)
+    line:SetTexture(Media.white)
+    line:SetVertexColor(0.75, 0.60, 0.22, 0.65)
+    return fs, line
+end
+
+function UI.ShowTooltip(owner, anchor, title, body)
+    if not owner or not GameTooltip then
+        return
+    end
+    GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
+    if title and title ~= "" then
+        GameTooltip:SetText(tostring(title), 1.0, 0.82, 0.0)
+    end
+    if type(body) == "table" then
+        for i = 1, #body do
+            local line = body[i]
+            if type(line) == "string" and line ~= "" then
+                GameTooltip:AddLine(line, 0.92, 0.92, 0.92, true)
+            end
+        end
+    elseif type(body) == "string" and body ~= "" then
+        for line in body:gmatch("([^\n]+)") do
+            GameTooltip:AddLine(line, 0.92, 0.92, 0.92, true)
+        end
+    end
+    if XiusCore and XiusCore.SafeTooltipShow then
+        XiusCore:SafeTooltipShow(GameTooltip)
+    elseif not (XiusCore and XiusCore.TooltipHasSecrets and XiusCore:TooltipHasSecrets(GameTooltip)) then
+        pcall(GameTooltip.Show, GameTooltip)
+    end
+end
+
+function UI.HideTooltip()
+    if GameTooltip then
+        GameTooltip:Hide()
+    end
 end

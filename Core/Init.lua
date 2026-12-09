@@ -19,8 +19,8 @@ XiusUI.VERSION = "1.1.0"
 XiusUI.TITLE = "Xius Core"
 XiusUI.isCore = true
 
--- Midnight can hand back secret values. Reading or comparing one throws.
--- issecretvalue / canaccessvalue run before type(), tostring, format, or concat.
+-- Midnight/16001 can hand back secret values or secret tables. Reading or comparing one throws.
+-- issecretvalue / issecrettable / canaccessvalue run before type(), tostring, format, or concat.
 function XiusUI:Hidden(value)
     if issecretvalue then
         local ok, secret = pcall(issecretvalue, value)
@@ -29,6 +29,12 @@ function XiusUI:Hidden(value)
                 return true
             end
         elseif type(secret) == "string" and string.find(secret, "secret", 1, true) then
+            return true
+        end
+    end
+    if issecrettable then
+        local ok, secret = pcall(issecrettable, value)
+        if ok and secret then
             return true
         end
     end
@@ -44,6 +50,17 @@ function XiusUI:Hidden(value)
     return false
 end
 
+function XiusUI:SafeTable(value)
+    if value == nil or self:Hidden(value) then
+        return nil
+    end
+    local ok, kind = pcall(type, value)
+    if not ok or kind ~= "table" then
+        return nil
+    end
+    return value
+end
+
 function XiusUI:ReadableString(value, fallback)
     if self:Hidden(value) then
         return fallback or ""
@@ -55,15 +72,56 @@ function XiusUI:ReadableString(value, fallback)
     return value
 end
 
-function XiusUI:ReadableNumber(value)
+function XiusUI:ReadableNumber(value, fallback)
     if self:Hidden(value) then
-        return nil
+        return fallback
     end
     local ok, kind = pcall(type, value)
     if not ok or kind ~= "number" then
-        return nil
+        return fallback
     end
     return value
+end
+
+function XiusUI:SafeNumber(value, fallback)
+    return self:ReadableNumber(value, fallback)
+end
+
+function XiusUI:SafeString(value, fallback)
+    return self:ReadableString(value, fallback)
+end
+
+function XiusUI:SafeWidth(frame, fallback)
+    if type(frame) ~= "table" or not frame.GetWidth then
+        return fallback
+    end
+    local ok, w = pcall(frame.GetWidth, frame)
+    if not ok then
+        return fallback
+    end
+    return self:ReadableNumber(w, fallback)
+end
+
+function XiusUI:SafeHeight(frame, fallback)
+    if type(frame) ~= "table" or not frame.GetHeight then
+        return fallback
+    end
+    local ok, h = pcall(frame.GetHeight, frame)
+    if not ok then
+        return fallback
+    end
+    return self:ReadableNumber(h, fallback)
+end
+
+function XiusUI:SafeRect(frame)
+    if type(frame) ~= "table" or not frame.GetRect then
+        return nil, nil, nil, nil
+    end
+    local ok, l, b, w, h = pcall(frame.GetRect, frame)
+    if not ok then
+        return nil, nil, nil, nil
+    end
+    return self:ReadableNumber(l), self:ReadableNumber(b), self:ReadableNumber(w), self:ReadableNumber(h)
 end
 XiusUI.modules = XiusUI.modules or {}
 XiusUI.moduleList = XiusUI.moduleList or {}
@@ -218,7 +276,7 @@ XiusUI.PAGE_ORDER = {
     { id = "Debug", label = "Debug", icon = "Interface\\Icons\\INV_Misc_PunchCards_Red" },
     { id = "Usage", label = "Addon Usage", icon = "Interface\\Icons\\INV_Gizmo_01" },
     { id = "GearSet", label = "Gear Set", icon = "Interface\\Icons\\INV_Chest_Plate_20" },
-    { id = "Instances", label = "Instances", icon = "Interface\\Icons\\INV_Misc_Map_01" },
+    { id = "Maps", label = "Maps", icon = "Interface\\Icons\\INV_Misc_Map02" },
     { id = "KillStreak", label = "Kill Streak", icon = "Interface\\Icons\\Ability_DualWield" },
     { id = "SpellUpgrade", label = "Spell Upgrade", icon = "Interface\\Icons\\INV_Misc_Book_09" },
     { id = "LayerSwap", label = "Layer Swap", icon = "Interface\\AddOns\\XiusLayer\\Media\\logo" },
@@ -230,7 +288,7 @@ function XiusUI:Print(msg, important)
     if not important and general and general.chat == false then
         return
     end
-    local text = "|cffE5A93CXius Core:|r " .. tostring(msg)
+    local text = "|cffFFD100[Xius Core]|r " .. tostring(msg)
     if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
         DEFAULT_CHAT_FRAME:AddMessage(text)
     end
@@ -461,16 +519,32 @@ function XiusUI:CoreDB()
     if XiusCoreDB.qol.hideBlizzardPartyRaid == nil then
         XiusCoreDB.qol.hideBlizzardPartyRaid = false
     end
+    if XiusCoreDB.qol.chatCopyButton == nil then
+        XiusCoreDB.qol.chatCopyButton = true
+    end
+    if XiusCoreDB.qol.chatHistoryArrows == nil then
+        XiusCoreDB.qol.chatHistoryArrows = true
+    end
+    if XiusCoreDB.qol.questLinkCopy == nil then
+        XiusCoreDB.qol.questLinkCopy = true
+    end
+    if XiusCoreDB.qol.pvpAfkWarning == nil then
+        XiusCoreDB.qol.pvpAfkWarning = true
+    end
+    if XiusCoreDB.qol.pvpAfkSound == nil then
+        XiusCoreDB.qol.pvpAfkSound = false
+    end
     coreReady = true
     return XiusCoreDB
 end
 
 local LEGACY = {
     { key = "threat", name = "XiusThreatMeterDB" },
-    { key = "xprep", name = "ForeverBarTrackerDB" },
+    { key = "xprep", name = "XiusXPRepTrackerDB" },
     { key = "graphics", name = "XiusMaxGraphicsDB" },
     { key = "marks", name = "XiusMarksBarDB" },
     { key = "killstreak", name = "XiusKillStreakDB" },
+    { key = "itsdead", name = "XiusItsDeadDB" },
 }
 
 function XiusUI:Migrate()
@@ -551,6 +625,21 @@ function XiusUI:Migrate()
     end
     if qol.saveChatHistory == nil then
         qol.saveChatHistory = true
+    end
+    if qol.chatCopyButton == nil then
+        qol.chatCopyButton = true
+    end
+    if qol.chatHistoryArrows == nil then
+        qol.chatHistoryArrows = true
+    end
+    if qol.questLinkCopy == nil then
+        qol.questLinkCopy = true
+    end
+    if qol.pvpAfkWarning == nil then
+        qol.pvpAfkWarning = true
+    end
+    if qol.pvpAfkSound == nil then
+        qol.pvpAfkSound = false
     end
 
     -- Chat history ring buffers (ChatFrame1..N, Combat Log excluded at runtime).

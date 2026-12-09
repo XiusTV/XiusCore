@@ -9,7 +9,7 @@ local addonName, ns = ...
 ]]
 
 local AG = {}
-AG.VERSION = "1.3.4"
+AG.VERSION = "1.4.0"
 -- Money is unreliable on ADDON_LOADED; only persist 0 after PLAYER_MONEY this session.
 AG.moneySeen = false
 AG.worldReady = false
@@ -49,6 +49,7 @@ local waiting = false
 local retryCount = 0
 local retryQueued = false
 local divider
+local ClearAccountGoldTooltip
 
 local SETTINGS_KEYS = {
     enabled = true,
@@ -96,6 +97,12 @@ local function ReadableString(value)
 end
 
 local function ReadableNumber(value)
+    if issecretvalue then
+        local ok, secret = pcall(issecretvalue, value)
+        if not ok or secret then
+            return nil
+        end
+    end
     if Hidden(value) then
         return nil
     end
@@ -368,16 +375,51 @@ local function MergeCharEntry(chars, candidate, fallbackRealm, entryKey)
         normRealm = NormalizeBaseRealm(normSource)
         key = MakeCharKey(fullName, normRealm)
     end
+    local foreverRow = IsForeverClient(realm) or LooksLikeForeverSurname(realm)
+    if foreverRow then
+        -- Single-realm Forever: one key per character name ("Xius War"), not Name-Realm.
+        key = fullName
+        if realm == "" or LooksLikeForeverSurname(realm) then
+            realm = "Forever"
+        end
+        normRealm = NormalizeBaseRealm(realm)
+        if normRealm == "" then
+            normRealm = "forever"
+        end
+    end
     local candUpdated = SafeUpdated(candidate)
     local candMoney = SafeMoney(candidate)
     local existing = chars[key]
     if type(existing) == "table" then
+        local exMoney = SafeMoney(existing)
         local exUpdated = SafeUpdated(existing)
-        if exUpdated > candUpdated then
+        -- Never let an unconfirmed 0c login stub replace a saved balance.
+        if candMoney == 0 and candidate.confirmed ~= true and exMoney > 0 then
+            if existing.confirmed ~= true then
+                existing.confirmed = true
+            end
             return
         end
-        if exUpdated == candUpdated and SafeMoney(existing) > candMoney then
-            return
+        -- Legacy key migration: a row with real gold always beats a 0c row under the
+        -- normalized key, so the balance and class are copied across, never zeroed.
+        local candidateHasGold = candMoney > 0 and exMoney <= 0
+        if not candidateHasGold then
+            if exUpdated > candUpdated or (exUpdated == candUpdated and exMoney >= candMoney) then
+                -- Existing row wins, but still inherit class/faction from the legacy row.
+                if SafeClassToken(existing.class) == "" then
+                    local legacyClass = SafeClassToken(candidate.class or candidate.classFile)
+                    if legacyClass ~= "" then
+                        existing.class = legacyClass
+                    end
+                end
+                if (ReadableString(existing.faction) or "") == "" then
+                    local legacyFaction = ReadableString(candidate.faction)
+                    if legacyFaction then
+                        existing.faction = legacyFaction
+                    end
+                end
+                return
+            end
         end
     end
     local cls = SafeClassToken(candidate.class or candidate.classFile)
@@ -401,7 +443,19 @@ local function MergeCharEntry(chars, candidate, fallbackRealm, entryKey)
         copper = candMoney,
         money = candMoney,
         updated = candUpdated,
+        confirmed = candMoney > 0 or candidate.confirmed == true or false,
     }
+end
+
+function AG:PruneZeroStubs(chars)
+    if type(chars) ~= "table" then
+        return
+    end
+    for entryKey, entry in pairs(chars) do
+        if type(entry) == "table" and SafeMoney(entry) <= 0 and entry.confirmed ~= true then
+            chars[entryKey] = nil
+        end
+    end
 end
 
 local function ExtractFromLegacyTable(chars, source)
@@ -524,6 +578,8 @@ function AG:GetDB()
                 db.showLastNames = old.showLastNames and true or false
             end
             ExtractFromLegacyTable(chars, old)
+            -- Clear legacy XiusCoreDB copy once migrated so removed/stale characters never resurrect on reload.
+            XiusCoreDB.accountGold = nil
         end
 
         DeduplicateCharacters(chars)
@@ -534,8 +590,14 @@ function AG:GetDB()
                 local copper = SafeMoney(entry)
                 entry.copper = copper
                 entry.money = copper
+                if copper > 0 then
+                    entry.confirmed = true
+                end
             end
         end
+        -- Drop 0c placeholders created before gold had loaded. Real empty
+        -- purses are marked confirmed when a settled money event saves them.
+        AG:PruneZeroStubs(chars)
     end
 
     if db.enabled == nil then
@@ -725,7 +787,9 @@ local function PlayerIdentity()
     if lastName ~= "" then
         fullName = firstName .. " " .. lastName
     end
-    local key = MakeCharKey(fullName, normBase)
+    -- Forever is one realm, so the saved key is the character name.
+    -- Retail keeps Name-Realm so alts on different realms stay separate.
+    local key = forever and fullName or MakeCharKey(fullName, normBase)
     return fullName, realm, normBase, key, forever, firstName, lastName
 end
 
@@ -808,14 +872,6 @@ end
 
 local Record
 
-local function IsPlayerLoggedIn()
-    if not IsLoggedIn then
-        return AG.worldReady and true or false
-    end
-    local ok, logged = pcall(IsLoggedIn)
-    return ok and logged and true or false
-end
-
 local function ScheduleIdentityRetry()
     if retryQueued or retryCount >= 12 then
         return
@@ -832,22 +888,27 @@ local function ScheduleIdentityRetry()
     end)
 end
 
--- GetMoney() often returns 0 on ADDON_LOADED. Never overwrite a real balance with that.
+-- GetMoney() often returns 0 on PLAYER_LOGIN. Never overwrite a real balance with that.
+-- Once worldReady and a live money/trade/mail/merchant event fires (or after settle), always commit GetMoney().
 local function CanPersistCopper(copper, existingCopper, source)
-    if copper == nil then
+    if copper == nil or not AG.worldReady then
         return false
     end
     if copper > 0 then
         return true
     end
-    -- copper == 0: only after PLAYER_MONEY this session while logged in.
-    if not AG.moneySeen and source ~= "money" then
+    existingCopper = existingCopper or 0
+    local isLiveSource = (source == "money" or source == "trade" or source == "mail" or source == "merchant")
+    if isLiveSource then
+        return AG.settled or AG.moneySeen
+    end
+    if existingCopper > 0 then
+        return AG.settled and (source == "settled" or source == "logout")
+    end
+    if not AG.settled then
         return false
     end
-    if source == "logout" then
-        return AG.moneySeen and true or false
-    end
-    return IsPlayerLoggedIn()
+    return source == "settled" or source == "logout"
 end
 
 Record = function(allowRetry, source)
@@ -856,9 +917,9 @@ Record = function(allowRetry, source)
     if db.enabled == false then
         return false
     end
-    -- Do not create/overwrite SV rows before the world is ready (except confirmed money events).
-    if not AG.worldReady and source ~= "money" and source ~= "logout" and source ~= "hover" then
-        if allowRetry then
+    -- GetMoney() is not recorded on PLAYER_LOGIN. Wait until PLAYER_ENTERING_WORLD.
+    if not AG.worldReady then
+        if allowRetry and source ~= "money" then
             ScheduleIdentityRetry()
         end
         return false
@@ -884,8 +945,11 @@ Record = function(allowRetry, source)
             currentKeys[value] = true
             currentKeys[lower(value)] = true
         end
-        -- Canonical key: UnitName/full Forever name + normalized realm.
+        -- Canonical Forever key is the character name. Also match older Name-Realm rows.
         add(key)
+        if fullName and normRealm then
+            add(MakeCharKey(fullName, normRealm))
+        end
         if firstName and normRealm then
             add(MakeCharKey(firstName, normRealm))
         end
@@ -905,7 +969,6 @@ Record = function(allowRetry, source)
     do
         local fullLower = lower(fullName)
         local firstLower = lower(firstName or FirstWord(fullName))
-        local legacyKey = MakeCharKey(firstName or FirstWord(fullName), normRealm)
         for existingKey, existing in pairs(chars) do
             if type(existing) == "table" then
                 local existingKeyText = ReadableString(existingKey)
@@ -915,38 +978,23 @@ Record = function(allowRetry, source)
                     or currentKeys[lower(existingKeyText)] == true
                 )
                 if not isSelf then
-                    local storedNorm = ReadableString(existing.normalizedRealm)
-                    local existingNorm
-                    if storedNorm and not LooksLikeForeverSurname(storedNorm) then
-                        existingNorm = storedNorm
-                    elseif LooksLikeForeverSurname(existing.realm) then
-                        existingNorm = ""
-                    else
-                        existingNorm = NormalizeBaseRealm(existing.realm)
-                    end
                     local existingFull, existingFirst = ResolveNameParts(existing, existingKey)
                     local existingFullLower = existingFull and lower(existingFull) or ""
-                    local existingClass = SafeClassToken(existing.class)
-                    local existingCopper = SafeMoney(existing)
-                    if existingNorm == normRealm and existingFullLower == fullLower then
+                    if existingFullLower ~= "" and existingFullLower == fullLower then
+                        -- Same character, including a Name-Realm duplicate of this name.
                         isSelf = true
-                    elseif existingKey == legacyKey and lastName and lastName ~= "" then
-                        -- First-only stub on this realm: merge when class matches or stub is 0c.
-                        if existingClass == "" or myClass == "" or existingClass == myClass or existingCopper <= 0 then
-                            isSelf = true
-                        end
-                    elseif forever and existingFull and not find(existingFull, " ", 1, true)
-                        and lower(existingFirst or existingFull) == firstLower
-                        and lastName and lastName ~= "" then
-                        if existingClass == "" or myClass == "" or existingClass == myClass or existingCopper <= 0 then
-                            isSelf = true
-                        end
-                    elseif forever and LooksLikeForeverSurname(existing.realm)
+                    elseif forever and lastName ~= "" and LooksLikeForeverSurname(existing.realm)
                         and lower(existingFirst or FirstWord(existing.name) or "") == firstLower
-                        and lastName ~= ""
                         and lower(PrettySurname(existing.realm)) == lower(PrettySurname(lastName)) then
                         -- Legacy Forever row: name "Xius", realm "War".
                         isSelf = true
+                    elseif forever and lastName ~= "" and existingKeyText then
+                        local namePart, suffix = match(existingKeyText, "^([^%-]+)%-(.+)$")
+                        if namePart and suffix and lower(namePart) == firstLower
+                            and LooksLikeForeverSurname(suffix)
+                            and lower(PrettySurname(suffix)) == lower(PrettySurname(lastName)) then
+                            isSelf = true
+                        end
                     end
                 end
                 if isSelf then
@@ -976,6 +1024,7 @@ Record = function(allowRetry, source)
         prev = chars[key]
     end
 
+    local liveMoney = money
     if not CanPersistCopper(money, existingCopper, source) then
         if money == 0 and existingCopper > 0 then
             -- Keep the saved non-zero balance; refresh identity metadata only.
@@ -987,6 +1036,8 @@ Record = function(allowRetry, source)
             end
             return false
         end
+    elseif liveMoney > 0 then
+        AG.settled = true
     end
 
     local cls = myClass
@@ -999,7 +1050,12 @@ Record = function(allowRetry, source)
     end
 
     -- Plain primitives only for safe WoW SavedVariables serialization.
-    -- Canonical key keeps Forever spaces ("Xius War-forever").
+    -- Forever key is the character name ("Xius War"). A settled 0 is confirmed
+    -- so a real empty purse is not pruned as a login placeholder.
+    local confirmed = money > 0 or (type(prev) == "table" and prev.confirmed == true)
+    if money == 0 and AG.settled and (source == "money" or source == "trade" or source == "mail" or source == "merchant" or source == "settled" or source == "logout") then
+        confirmed = true
+    end
     chars[key] = {
         name = fullName,
         fullName = fullName,
@@ -1012,38 +1068,19 @@ Record = function(allowRetry, source)
         copper = money,
         money = money,
         updated = time and time() or 0,
+        confirmed = confirmed,
     }
+    if AG.RefreshManager then
+        AG:RefreshManager()
+    end
     return true
-end
-
-local function Flush()
-    waiting = false
-    if not dirty then
-        return
-    end
-    dirty = false
-    Record(true, AG.moneySeen and "money" or "pew")
-end
-
-local function QueueRecord()
-    if AG:GetDB().enabled == false then
-        dirty = false
-        return
-    end
-    dirty = true
-    if waiting then
-        return
-    end
-    waiting = true
-    if C_Timer and C_Timer.After then
-        C_Timer.After(0.25, Flush)
-    else
-        Flush()
-    end
 end
 
 function AG:Prune()
     local _, _, _, key = PlayerIdentity()
+    if not key then
+        return
+    end
     local db = self:GetDB()
     local chars = db.characters
     for entryKey in pairs(chars) do
@@ -1055,6 +1092,54 @@ function AG:Prune()
     if XiusUI.Print then
         XiusUI:Print("Removed saved gold for every character except this one.", true)
     end
+    if self.RefreshManager then
+        self:RefreshManager()
+    end
+    ClearAccountGoldTooltip()
+end
+
+function AG:RemoveCharacter(entryKey)
+    entryKey = ReadableString(entryKey)
+    if not entryKey then
+        return false
+    end
+    local db = self:GetDB()
+    local chars = db and db.characters
+    if type(chars) ~= "table" then
+        return false
+    end
+    local targetEntry = chars[entryKey]
+    local removedKey = entryKey
+    if type(targetEntry) ~= "table" then
+        local wantedLower = lower(entryKey)
+        for k, v in pairs(chars) do
+            local kt = ReadableString(k)
+            if kt and lower(kt) == wantedLower then
+                targetEntry = v
+                removedKey = k
+                break
+            end
+        end
+    end
+    if type(targetEntry) ~= "table" then
+        return false
+    end
+    local display = EntryDisplayName(targetEntry, db.showLastNames ~= false, removedKey)
+    chars[removedKey] = nil
+    if type(XiusCoreDB) == "table" and type(XiusCoreDB.accountGold) == "table" then
+        local oldChars = XiusCoreDB.accountGold.characters
+        if type(oldChars) == "table" then
+            oldChars[removedKey] = nil
+        end
+    end
+    if XiusUI.Print then
+        XiusUI:Print(format("Removed %s from Account Gold.", display or removedKey), true)
+    end
+    if self.RefreshManager then
+        self:RefreshManager()
+    end
+    ClearAccountGoldTooltip()
+    return true
 end
 
 function AG:PromptPrune()
@@ -1232,7 +1317,15 @@ local function ShowDivider(lineIndex)
     divider:SetParent(GameTooltip)
     divider:ClearAllPoints()
     divider:SetPoint("LEFT", left, "LEFT", 0, 0)
-    divider:SetPoint("RIGHT", GameTooltip, "RIGHT", -12, 0)
+    -- Explicit width only — never opposing RIGHT->GameTooltip (secret width / Backdrop taint).
+    local width = 196
+    if left.GetStringWidth then
+        local okW, sw = pcall(left.GetStringWidth, left)
+        if okW and type(sw) == "number" and (not issecretvalue or not issecretvalue(sw)) and sw > 40 then
+            width = sw + 24
+        end
+    end
+    divider:SetWidth(width)
     divider:Show()
 end
 
@@ -1269,7 +1362,10 @@ local function CollectRows(db, currentKeys, playerNormRealm, forever, liveMoney,
             if isCurrent and liveMoney ~= nil then
                 copper = liveMoney
             end
-            if not hideZero or copper > 0 or isCurrent then
+            -- 0c rows are hidden only when the character never logged a real balance
+            -- (unconfirmed). A confirmed empty purse shows its last saved balance.
+            local neverLogged = copper <= 0 and type(entry) == "table" and entry.confirmed ~= true
+            if isCurrent or (not neverLogged and (not hideZero or copper > 0)) then
                 local row = rowPool[#rows + 1]
                 if not row then
                     row = {}
@@ -1328,7 +1424,7 @@ local function PopulateTooltipLines(db)
     -- Live fallback: refresh the active character before drawing (never zero-clobber).
     Record(true, "hover")
     local liveMoney = Money()
-    local currentKeys, fullName, _, playerNormRealm, liveKey, forever = CurrentCharacterKeySet()
+    local currentKeys, fullName, liveRealm, playerNormRealm, liveKey, forever, liveFirst, liveLast = CurrentCharacterKeySet()
     if liveKey and liveMoney ~= nil and liveMoney > 0 and db.enabled ~= false then
         local chars = db.characters
         local entry = chars[liveKey]
@@ -1336,15 +1432,22 @@ local function PopulateTooltipLines(db)
             entry = {
                 name = fullName or liveKey,
                 fullName = fullName or liveKey,
+                firstName = liveFirst or FirstWord(fullName or liveKey),
+                lastName = liveLast or "",
+                realm = liveRealm or "",
+                normalizedRealm = playerNormRealm or "",
                 copper = liveMoney,
                 money = liveMoney,
                 class = ClassToken(),
+                faction = PlayerFaction(),
+                confirmed = true,
                 updated = time and time() or 0,
             }
             chars[liveKey] = entry
         else
             entry.copper = liveMoney
             entry.money = liveMoney
+            entry.confirmed = true
             entry.updated = time and time() or 0
             if ClassToken() ~= "" then
                 entry.class = ClassToken()
@@ -1380,7 +1483,7 @@ local function PopulateTooltipLines(db)
         local shownRealm = ReadableString(row.realm) or ""
         local name = ClassColor(ReadableString(row.classFile) or "") .. shownName .. "|r"
         if row.current then
-            name = name .. " |cffFFD100You|r"
+            name = name .. " |cffFFD100(You)|r"
         elseif row.other and shownRealm ~= "" and not row.realmIsSurname then
             name = name .. " |cff6E7380" .. shownRealm .. "|r"
         end
@@ -1393,10 +1496,239 @@ local function PopulateTooltipLines(db)
     GameTooltip:AddLine(" ")
     local dividerLine = GameTooltip:NumLines()
     GameTooltip:AddDoubleLine("Account Total", FormatCoins(total), GOLD_R, GOLD_G, GOLD_B, 1, 1, 1)
+    GameTooltip:AddLine("Shift+Right-Click to remove stale characters", MUTED_R, MUTED_G, MUTED_B)
     return dividerLine
 end
 
-local function ClearAccountGoldTooltip()
+function AG:RefreshManager()
+    local f = self.manageFrame
+    if not f or not f:IsShown() then
+        return
+    end
+    local db = self:GetDB()
+    local liveMoney = Money()
+    local currentKeys, _, _, playerNormRealm, liveKey, forever = CurrentCharacterKeySet()
+    local list = CollectRows(db, currentKeys, playerNormRealm, forever, liveMoney, liveKey)
+    local count = #list
+    local rowH = 24
+    local maxShown = 14
+    local shown = count < maxShown and count or maxShown
+
+    f.emptyText:SetShown(count == 0)
+    for i = 1, shown do
+        local item = list[i]
+        local row = f.rows[i]
+        if not row then
+            row = CreateFrame("Frame", nil, f)
+            row:SetHeight(rowH)
+            row:SetPoint("LEFT", f, "LEFT", 12, 0)
+            row:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+
+            local bg = row:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints()
+            bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+            bg:SetVertexColor(1, 1, 1, (i % 2 == 0) and 0.04 or 0.015)
+
+            local btn = CreateFrame("Button", nil, row)
+            btn:SetSize(56, 18)
+            btn:SetPoint("RIGHT", row, "RIGHT", -2, 0)
+            local btnBg = btn:CreateTexture(nil, "BACKGROUND")
+            btnBg:SetAllPoints()
+            btnBg:SetTexture("Interface\\Buttons\\WHITE8X8")
+            btnBg:SetVertexColor(0.28, 0.08, 0.08, 0.92)
+            local btnHl = btn:CreateTexture(nil, "HIGHLIGHT")
+            btnHl:SetAllPoints()
+            btnHl:SetTexture("Interface\\Buttons\\WHITE8X8")
+            btnHl:SetVertexColor(0.85, 0.25, 0.25, 0.35)
+            local btnTxt = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            btnTxt:SetPoint("CENTER", btn, "CENTER", 0, 0)
+            btnTxt:SetTextColor(1, 0.85, 0.85)
+            btnTxt:SetText("Remove")
+            btn.bg = btnBg
+            btn.txt = btnTxt
+            btn:SetScript("OnClick", function(selfBtn)
+                if selfBtn.entryKey and not selfBtn.isCurrent then
+                    AG:RemoveCharacter(selfBtn.entryKey)
+                end
+            end)
+
+            local coins = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            coins:SetPoint("RIGHT", btn, "LEFT", -8, 0)
+            coins:SetJustifyH("RIGHT")
+
+            local name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            name:SetPoint("LEFT", row, "LEFT", 4, 0)
+            name:SetPoint("RIGHT", coins, "LEFT", -6, 0)
+            name:SetJustifyH("LEFT")
+            name:SetWordWrap(false)
+
+            row.btn = btn
+            row.coins = coins
+            row.name = name
+            f.rows[i] = row
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38 - (i - 1) * rowH)
+        row:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -38 - (i - 1) * rowH)
+        local label = ClassColor(ReadableString(item.classFile) or "") .. (ReadableString(item.name) or "") .. "|r"
+        if item.current then
+            label = label .. " |cffFFD100(You)|r"
+        end
+        row.name:SetText(label)
+        row.coins:SetText(FormatCoins(item.copper))
+        row.btn.entryKey = item.key
+        row.btn.isCurrent = item.current and true or false
+        if item.current then
+            row.btn:Disable()
+            row.btn.bg:SetVertexColor(0.14, 0.15, 0.18, 0.75)
+            row.btn.txt:SetTextColor(0.55, 0.58, 0.65)
+            row.btn.txt:SetText("Active")
+        else
+            row.btn:Enable()
+            row.btn.bg:SetVertexColor(0.32, 0.09, 0.09, 0.92)
+            row.btn.txt:SetTextColor(1, 0.86, 0.86)
+            row.btn.txt:SetText("Remove")
+        end
+        row:Show()
+    end
+    for i = shown + 1, #f.rows do
+        f.rows[i]:Hide()
+    end
+
+    local totalCopper = 0
+    for i = 1, count do
+        totalCopper = totalCopper + (list[i].copper or 0)
+    end
+    if f.totalValue then
+        f.totalValue:SetText(FormatCoins(totalCopper))
+    end
+
+    local bodyH = (shown > 0) and (shown * rowH) or 28
+    f:SetHeight(bodyH + 106)
+end
+
+function AG:OpenManager(anchorFrame)
+    if InCombatLockdown and InCombatLockdown() then
+        if XiusUI.Print then
+            XiusUI:Print("Leave combat to manage Account Gold characters.", true)
+        end
+        return
+    end
+    local f = self.manageFrame
+    if not f then
+        f = CreateFrame("Frame", "XiusCoreAccountGoldManager", UIParent)
+        f:SetSize(330, 140)
+        f:SetFrameStrata("DIALOG")
+        f:SetFrameLevel(40)
+        f:SetClampedToScreen(true)
+        f:EnableMouse(true)
+        f:SetMovable(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnDragStart", f.StartMoving)
+        f:SetScript("OnDragStop", f.StopMovingOrSizing)
+
+        local bg = f:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+        bg:SetVertexColor(0.067, 0.075, 0.094, 0.96)
+
+        local function edge(p1, p2, w, h)
+            local e = f:CreateTexture(nil, "BORDER")
+            e:SetTexture("Interface\\Buttons\\WHITE8X8")
+            e:SetVertexColor(GOLD_R, GOLD_G, GOLD_B, 0.92)
+            e:SetPoint(p1, f, p1, 0, 0)
+            e:SetPoint(p2, f, p2, 0, 0)
+            if w then e:SetWidth(w) end
+            if h then e:SetHeight(h) end
+        end
+        edge("TOPLEFT", "TOPRIGHT", nil, 1)
+        edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
+        edge("TOPLEFT", "BOTTOMLEFT", 1, nil)
+        edge("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
+
+        local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        title:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -11)
+        title:SetTextColor(GOLD_R, GOLD_G, GOLD_B)
+        title:SetText("Account Gold — Manage Characters")
+
+        local closeX = CreateFrame("Button", nil, f)
+        closeX:SetSize(20, 20)
+        closeX:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
+        local cxTxt = closeX:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        cxTxt:SetPoint("CENTER")
+        cxTxt:SetTextColor(0.82, 0.84, 0.88)
+        cxTxt:SetText("x")
+        closeX:SetScript("OnClick", function()
+            f:Hide()
+        end)
+
+        local sep = f:CreateTexture(nil, "ARTWORK")
+        sep:SetTexture("Interface\\Buttons\\WHITE8X8")
+        sep:SetVertexColor(GOLD_R, GOLD_G, GOLD_B, 0.45)
+        sep:SetHeight(1)
+        sep:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -30)
+        sep:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -30)
+
+        local emptyText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        emptyText:SetPoint("TOP", f, "TOP", 0, -44)
+        emptyText:SetTextColor(MUTED_R, MUTED_G, MUTED_B)
+        emptyText:SetText("No saved characters.")
+        emptyText:Hide()
+
+        local totalSep = f:CreateTexture(nil, "ARTWORK")
+        totalSep:SetTexture("Interface\\Buttons\\WHITE8X8")
+        totalSep:SetVertexColor(GOLD_R, GOLD_G, GOLD_B, 0.35)
+        totalSep:SetHeight(1)
+        totalSep:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 56)
+        totalSep:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 56)
+
+        local totalLbl = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        totalLbl:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 39)
+        totalLbl:SetTextColor(GOLD_R, GOLD_G, GOLD_B)
+        totalLbl:SetText("Account Total")
+
+        local totalVal = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        totalVal:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 39)
+        totalVal:SetJustifyH("RIGHT")
+        totalVal:SetText(FormatCoins(0))
+
+        local pruneBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        pruneBtn:SetSize(150, 22)
+        pruneBtn:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 10)
+        pruneBtn:SetText("Prune All Except You")
+        pruneBtn:SetScript("OnClick", function()
+            AG:PromptPrune()
+        end)
+
+        local closeBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        closeBtn:SetSize(74, 22)
+        closeBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 10)
+        closeBtn:SetText("Close")
+        closeBtn:SetScript("OnClick", function()
+            f:Hide()
+        end)
+
+        f.emptyText = emptyText
+        f.totalValue = totalVal
+        f.rows = {}
+        if UISpecialFrames then
+            UISpecialFrames[#UISpecialFrames + 1] = "XiusCoreAccountGoldManager"
+        end
+        self.manageFrame = f
+    end
+
+    f:ClearAllPoints()
+    if anchorFrame and anchorFrame.IsShown and anchorFrame:IsShown() then
+        pcall(f.SetPoint, f, "BOTTOMRIGHT", anchorFrame, "TOPRIGHT", 0, 10)
+    else
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+    end
+    ClearAccountGoldTooltip()
+    f:Show()
+    self:RefreshManager()
+end
+
+ClearAccountGoldTooltip = function()
     HideDivider()
     if not GameTooltip or not GameTooltip:IsShown() then
         return
@@ -1429,19 +1761,30 @@ local function ShowTip(moneyFrame, append)
     -- Hover is the live fallback: push current GetMoney() before drawing (guarded).
     Record(true, "hover")
 
+    local tipSecret = XiusCore and XiusCore.TooltipHasSecrets and XiusCore:TooltipHasSecrets(GameTooltip)
     if append and GameTooltip:IsShown() and (GameTooltip:GetOwner() == moneyFrame or (GameTooltip.IsOwned and GameTooltip:IsOwned(moneyFrame))) then
+        -- Never append to (and re-show) a Blizzard tip whose size is secret.
+        if tipSecret then
+            tipBusy = false
+            return
+        end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Account Gold", GOLD_R, GOLD_G, GOLD_B)
     else
         GameTooltip:SetOwner(moneyFrame, "ANCHOR_TOPLEFT")
         GameTooltip:SetText("Account Gold", GOLD_R, GOLD_G, GOLD_B)
     end
-    if GameTooltip.SetMinimumWidth then
-        pcall(GameTooltip.SetMinimumWidth, GameTooltip, 220)
-    end
-
     local dividerLine = PopulateTooltipLines(db)
-    GameTooltip:Show()
+    if XiusCore and XiusCore.TooltipHasSecrets and XiusCore:TooltipHasSecrets(GameTooltip) then
+        tipBusy = false
+        return
+    end
+    -- Avoid SetMinimumWidth: forces Backdrop size math on GameTooltip under addon taint.
+    if XiusCore and XiusCore.SafeTooltipShow then
+        XiusCore:SafeTooltipShow(GameTooltip)
+    else
+        pcall(GameTooltip.Show, GameTooltip)
+    end
     ShowDivider(dividerLine)
     tipBusy = false
 end
@@ -1500,6 +1843,13 @@ local function HookOne(widget, moneyFrame, append)
             HideTip(moneyFrame)
         end)
     end
+    widget:HookScript("OnMouseUp", function(_, button)
+        if button == "RightButton" and IsShiftKeyDown and IsShiftKeyDown() then
+            if AG:GetDB().enabled ~= false then
+                AG:OpenManager(moneyFrame)
+            end
+        end
+    end)
 end
 
 local function HookChildren(...)
@@ -1598,9 +1948,27 @@ if GameTooltip and GameTooltip.HookScript then
     GameTooltip:HookScript("OnHide", HideDivider)
 end
 
-local function OnMoney()
+local function OnLiveMoney(source)
+    if not AG.worldReady then
+        return
+    end
+    local money = Money()
+    if money == nil then
+        return
+    end
+    -- The initial login PLAYER_MONEY event can fire with 0 before the purse finishes loading.
+    if source == "money" and money == 0 and not AG.settled and not AG.moneySeen then
+        return
+    end
     AG.moneySeen = true
-    QueueRecord()
+    AG.settled = true
+    dirty = false
+    waiting = false
+    Record(true, source or "money")
+end
+
+local function OnMoney()
+    OnLiveMoney("money")
 end
 
 local moneyWatch = false
@@ -1610,10 +1978,23 @@ function AG:SyncEvents()
     if not moneyWatch then
         moneyWatch = true
         XiusUI:RegisterEvent("PLAYER_MONEY", OnMoney)
+        XiusUI:RegisterEvent("PLAYER_TRADE_MONEY", function()
+            OnLiveMoney("trade")
+        end)
+        XiusUI:RegisterEvent("MAIL_SHOW", function()
+            OnLiveMoney("mail")
+        end)
+        XiusUI:RegisterEvent("MAIL_CLOSED", function()
+            OnLiveMoney("mail")
+        end)
+        XiusUI:RegisterEvent("MERCHANT_CLOSED", function()
+            OnLiveMoney("merchant")
+        end)
     end
     if want then
-        -- Never record from ADDON_LOADED / early sync — GetMoney() is often still 0.
-        if AG.worldReady then
+        -- Never record from ADDON_LOADED or PLAYER_LOGIN. Gold is saved after
+        -- PLAYER_ENTERING_WORLD, once the purse read is no longer the login 0.
+        if AG.worldReady and AG.settled then
             Record(true, "pew")
         end
     else
@@ -1651,15 +2032,30 @@ XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
 end)
 
 XiusUI:RegisterEvent("PLAYER_LOGIN", function()
-    AG:SyncEvents()
+    -- Do not call GetMoney() here. It is often 0 and used to wipe saved alt gold.
     TryHook()
 end)
 
 XiusUI:RegisterEvent("PLAYER_ENTERING_WORLD", function()
     AG.worldReady = true
+    if not AG.moneySeen then
+        AG.settled = false
+    end
     dirty = false
     waiting = false
+    local money = Money()
+    if money ~= nil and money > 0 then
+        AG.settled = true
+    end
     Record(true, "pew")
+    if not AG.settled and not AG.zeroDeferScheduled and C_Timer and C_Timer.After then
+        AG.zeroDeferScheduled = true
+        C_Timer.After(1.0, function()
+            AG.zeroDeferScheduled = false
+            AG.settled = true
+            Record(true, "settled")
+        end)
+    end
     TryHook()
 end)
 

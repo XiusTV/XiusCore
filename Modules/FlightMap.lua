@@ -2,11 +2,9 @@ local addonName, ns = ...
 
 --[[
     Flight Map Upgrade (XiusCore built-in module)
-    Upgrades the Flight Master map (TaxiFrame on WoW Forever / Classic and
-    FlightMapFrame on Retail) with:
-      - High-detail continent & zone map textures (auto-detecting OpenMap,
-        Leatrix Maps, and Mapster texture packs with clean fallback to
-        Blizzard's C_Map.GetMapArtLayers / GetMapArtLayerTextures)
+    Upgrades the Flight Master map (TaxiFrame on WoW Forever) with:
+      - High-detail continent & zone map textures via Blizzard's
+        C_Map.GetMapArtLayers / GetMapArtLayerTextures
       - Optional Unexplored Area Reveal
       - Smooth cursor-centered mouse-wheel zoom (1.0x - 2.5x+) and
         click-drag panning inside a clipped ScrollFrame viewport, with
@@ -49,13 +47,6 @@ local C_Map = C_Map
 local C_MapExplorationInfo = C_MapExplorationInfo
 local C_TaxiMap = C_TaxiMap
 local C_AddOns = C_AddOns
-
--- Classic / WoW Forever continent map IDs with OpenMap enhanced MapArt tiles.
-local OPENMAP_ART_MAPS = {
-    [947]  = true, -- Azeroth
-    [1414] = true, -- Kalimdor
-    [1415] = true, -- Eastern Kingdoms
-}
 
 -- Fallback zone level ranges (uiMapID -> { minLevel, maxLevel }) for clients
 -- where C_Map.GetMapLevels does not return Classic/Forever zone ranges.
@@ -107,7 +98,6 @@ local CLASSIC_ZONE_LEVELS = {
 local DEFAULTS = {
     enabled           = true,
     highResArt        = true,
-    preferOpenMapPack = true,
     revealUnexplored  = true,
     enableZoomPan     = true,
     maxZoom           = 2.5,
@@ -230,30 +220,7 @@ end
 -- Texture Pack Detection
 --------------------------------------------------------------------------------
 
-local packCacheChecked = false
-local hasOpenMap       = false
-local hasLeatrixMaps   = false
-local hasMapster       = false
-
-local function DetectMapPacks()
-    if packCacheChecked then
-        return
-    end
-    packCacheChecked = true
-    hasOpenMap     = AddonLoaded("OpenMap") or (_G.OpenMapAPI ~= nil)
-    hasLeatrixMaps = AddonLoaded("Leatrix_Maps") or (_G.LeaMapsDB ~= nil)
-    hasMapster     = AddonLoaded("Mapster") or (_G.Mapster ~= nil)
-end
-
 function FM:GetDetectedPackLabel()
-    DetectMapPacks()
-    if hasOpenMap then
-        return "OpenMap (enhanced tiles)"
-    elseif hasLeatrixMaps then
-        return "Leatrix Maps + Blizzard high-res tiles"
-    elseif hasMapster then
-        return "Mapster + Blizzard high-res tiles"
-    end
     return "Blizzard high-res continent tiles"
 end
 
@@ -352,7 +319,7 @@ local calMX, calMY   = {}, {}
 local calTX, calTY   = {}, {}
 
 -- Solves tx = ax * mx + bx and ty_top = ay * my + by from matched flight nodes
--- so WorldMap/OpenMap continent tiles align pixel-perfectly under TaxiButton1..N.
+-- so WorldMap continent tiles align pixel-perfectly under TaxiButton1..N.
 local function CalibrateTaxiToContinent(continentMapID)
     if not (continentMapID and NumTaxiNodes and TaxiNodeName and TaxiNodePosition) then
         return 1, 0, 1, 0, false
@@ -680,9 +647,6 @@ local function CompositeContinentArt(continentMapID)
         return false
     end
 
-    DetectMapPacks()
-    local useOpenMapArt = db.preferOpenMapPack and hasOpenMap and OPENMAP_ART_MAPS[continentMapID] and bestIdx == 1
-
     local baseW = taxiState.baseW
     local baseH = taxiState.baseH
     local artW  = taxiState.ax * baseW
@@ -713,9 +677,6 @@ local function CompositeContinentArt(continentMapID)
             local w = min(tileW, layerW - col * tileW)
             idx = idx + 1
             local texSource = textures[idx]
-            if useOpenMapArt and cols == 4 and rows == 3 then
-                texSource = "Interface\\AddOns\\OpenMap\\Media\\Textures\\Forever\\MapArt\\" .. continentMapID .. "_" .. idx
-            end
             if texSource then
                 local tex = AcquireTexture(taxiState.artTiles, idx, taxiState.artHolder, "ARTWORK", 0)
                 tex:SetTexture(texSource)
@@ -799,16 +760,19 @@ local function SyncTaxiPins(zoom, force)
     local mapW = taxiState.baseW
     local mapH = taxiState.baseH
 
+    local inCombat = InCombatLockdown and InCombatLockdown() or false
     for i = 1, numNodes do
         local btn = _G["TaxiButton" .. i]
-        if btn then
-            if db.enabled then
-                if btn:GetParent() ~= taxiState.pinFrame then
-                    btn:SetParent(taxiState.pinFrame)
-                end
-            else
-                if _G.TaxiFrame and btn:GetParent() ~= _G.TaxiFrame then
-                    btn:SetParent(_G.TaxiFrame)
+        if btn and not (btn.IsForbidden and btn:IsForbidden()) then
+            if not inCombat then
+                if db.enabled then
+                    if btn:GetParent() ~= taxiState.pinFrame then
+                        pcall(btn.SetParent, btn, taxiState.pinFrame)
+                    end
+                else
+                    if _G.TaxiFrame and not (_G.TaxiFrame.IsForbidden and _G.TaxiFrame:IsForbidden()) and btn:GetParent() ~= _G.TaxiFrame then
+                        pcall(btn.SetParent, btn, _G.TaxiFrame)
+                    end
                 end
             end
 
@@ -967,16 +931,16 @@ local function OnViewportMouseWheel(self, delta)
     if not (db.enabled and db.enableZoomPan) then
         return
     end
-    local scale = self:GetEffectiveScale()
+    local scale = SafeNumber(self:GetEffectiveScale(), 1)
     if not scale or scale <= 0 then
         scale = 1
     end
     local cx, cy = GetCursorPosition()
-    cx = cx / scale
-    cy = cy / scale
+    cx = (SafeNumber(cx, 0) or 0) / scale
+    cy = (SafeNumber(cy, 0) or 0) / scale
 
-    local left = self:GetLeft() or 0
-    local top  = self:GetTop() or 0
+    local left = SafeNumber(self:GetLeft(), 0) or 0
+    local top  = SafeNumber(self:GetTop(), 0) or 0
     local localX = Clamp(cx - left, 0, taxiState.baseW)
     local localY = Clamp(top - cy, 0, taxiState.baseH)
 
@@ -1008,7 +972,7 @@ local function OnViewportMouseDown(self, button)
         return
     end
     if button == "LeftButton" and taxiState.zoom > ZOOM_MIN + 0.01 then
-        local scale = self:GetEffectiveScale()
+        local scale = SafeNumber(self:GetEffectiveScale(), 1)
         if not scale or scale <= 0 then
             scale = 1
         end
@@ -1051,19 +1015,27 @@ local function UpdateFooterReadout(_, elapsed)
     local continentID = taxiState.continentID
     if not vp:IsMouseOver() then
         local zoomSuffix = taxiState.zoom > 1.02 and format("  |cffd4a85a%.1fx|r", taxiState.zoom) or ""
-        taxiState.footerZone:SetText("")
-        taxiState.footerCoords:SetText(zoomSuffix)
+        if taxiState.lastZoneText ~= "" then
+            taxiState.lastZoneText = ""
+            taxiState.footerZone:SetText("")
+        end
+        if taxiState.lastCoordText ~= zoomSuffix then
+            taxiState.lastCoordText = zoomSuffix
+            taxiState.footerCoords:SetText(zoomSuffix)
+        end
         return
     end
 
-    local scale = vp:GetEffectiveScale()
+    local scale = SafeNumber(vp:GetEffectiveScale(), 1)
     if not scale or scale <= 0 then
         scale = 1
     end
     local cx, cy = GetCursorPosition()
-    local left = vp:GetLeft()
-    local top  = vp:GetTop()
-    if not (left and top) then
+    cx = SafeNumber(cx)
+    cy = SafeNumber(cy)
+    local left = SafeNumber(vp:GetLeft())
+    local top  = SafeNumber(vp:GetTop())
+    if not (cx and cy and left and top) then
         return
     end
 
@@ -1110,8 +1082,14 @@ local function UpdateFooterReadout(_, elapsed)
         coordText = coordText .. format("  |cffd4a85a%.1fx|r", taxiState.zoom)
     end
 
-    taxiState.footerZone:SetText(zoneText)
-    taxiState.footerCoords:SetText(coordText)
+    if taxiState.lastZoneText ~= zoneText then
+        taxiState.lastZoneText = zoneText
+        taxiState.footerZone:SetText(zoneText)
+    end
+    if taxiState.lastCoordText ~= coordText then
+        taxiState.lastCoordText = coordText
+        taxiState.footerCoords:SetText(coordText)
+    end
 end
 
 --------------------------------------------------------------------------------
@@ -1277,30 +1255,34 @@ local function AttachTaxiMapToCanvas(attach)
     if InCombatLockdown and InCombatLockdown() then
         return
     end
-    local taxiMap = _G.TaxiMap
-    local taxiRouteMap = _G.TaxiRouteMap
-    if not (taxiMap and taxiState.initialized) then
+    if InCombatLockdown and InCombatLockdown() then
         return
     end
+    local taxiMap = _G.TaxiMap
+    local taxiRouteMap = _G.TaxiRouteMap
+    if not (taxiMap and taxiState.initialized) or (taxiMap.IsForbidden and taxiMap:IsForbidden()) then
+        return
+    end
+    local routeSafe = taxiRouteMap and not (taxiRouteMap.IsForbidden and taxiRouteMap:IsForbidden())
     if attach then
         taxiState.viewport:Show()
-        taxiMap:SetParent(taxiState.canvas)
+        pcall(taxiMap.SetParent, taxiMap, taxiState.canvas)
         taxiMap:ClearAllPoints()
         taxiMap:SetPoint("TOPLEFT", taxiState.canvas, "TOPLEFT", 0, 0)
         taxiMap:SetSize(taxiState.baseW, taxiState.baseH)
-        if taxiRouteMap then
-            taxiRouteMap:SetParent(taxiState.routeFrame)
+        if routeSafe then
+            pcall(taxiRouteMap.SetParent, taxiRouteMap, taxiState.routeFrame)
             taxiRouteMap:ClearAllPoints()
             taxiRouteMap:SetAllPoints(taxiMap)
         end
     else
         taxiState.viewport:Hide()
-        taxiMap:SetParent(taxiState.origMapParent or _G.TaxiFrame)
+        pcall(taxiMap.SetParent, taxiMap, taxiState.origMapParent or _G.TaxiFrame)
         RestorePoints(taxiMap, taxiState.origMapPoints)
         taxiMap:SetSize(taxiState.baseW, taxiState.baseH)
         taxiMap:SetAlpha(1)
-        if taxiRouteMap then
-            taxiRouteMap:SetParent(taxiState.origRouteParent or _G.TaxiFrame)
+        if routeSafe then
+            pcall(taxiRouteMap.SetParent, taxiRouteMap, taxiState.origRouteParent or _G.TaxiFrame)
             RestorePoints(taxiRouteMap, taxiState.origRoutePoints)
         end
     end
@@ -1457,7 +1439,18 @@ end
 -- Lifecycle: TAXIMAP_OPENED / TAXIMAP_CLOSED / Apply
 --------------------------------------------------------------------------------
 
+local function YieldToXiusMaps()
+    return (_G.XiusMaps ~= nil) or AddonLoaded("XiusMaps")
+end
+
+function FM:IsYieldedToXiusMaps()
+    return YieldToXiusMaps()
+end
+
 function FM:OnTaxiOpened()
+    if YieldToXiusMaps() then
+        return
+    end
     -- Retail FlightMapFrame path
     if _G.FlightMapFrame and _G.FlightMapFrame:IsShown() then
         EnsureRetailFlightMapHooked()
@@ -1526,6 +1519,20 @@ function FM:OnTaxiClosed()
 end
 
 function FM:Apply()
+    if YieldToXiusMaps() then
+        if taxiState.initialized and taxiState.active then
+            taxiState.active = false
+            StopViewportMotion()
+            ResetZoomSmooth(true)
+            AttachTaxiMapToCanvas(false)
+            SyncTaxiPins(ZOOM_MIN)
+            if taxiState.footerBar then
+                taxiState.footerBar:SetScript("OnUpdate", nil)
+                taxiState.footerBar:Hide()
+            end
+        end
+        return
+    end
     local db = self:GetDB()
 
     -- Live update if Retail FlightMapFrame is open
@@ -1602,9 +1609,11 @@ if XiusUI and XiusUI.RegisterEvent then
 
     XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
         if name == "Blizzard_FlightMap" then
-            EnsureRetailFlightMapHooked()
-        elseif name == "OpenMap" or name == "Leatrix_Maps" or name == "Mapster" then
-            packCacheChecked = false
+            if not YieldToXiusMaps() then
+                EnsureRetailFlightMapHooked()
+            end
+        elseif name == "XiusMaps" then
+            FM:Apply()
         end
     end)
 end
