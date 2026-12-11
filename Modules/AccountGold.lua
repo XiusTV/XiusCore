@@ -1610,8 +1610,30 @@ end
 function AG:OpenManager(anchorFrame)
     if InCombatLockdown and InCombatLockdown() then
         if XiusUI.Print then
-            XiusUI:Print("Leave combat to manage Account Gold characters.", true)
+            XiusUI:Print("Account Gold manager opens after combat.", true)
         end
+        local gate = XiusCore and XiusCore.UseService and XiusCore:UseService("CombatGate")
+        if gate and gate.Defer then
+            gate:Defer("ag-open-manager", function()
+                AG:OpenManager(anchorFrame)
+            end)
+            return
+        end
+        if not AG._managerRegen then
+            local regen = CreateFrame("Frame")
+            regen:RegisterEvent("PLAYER_REGEN_ENABLED")
+            regen:SetScript("OnEvent", function(self)
+                if AG._managerPending then
+                    AG._managerPending = nil
+                    AG:OpenManager(AG._managerAnchor)
+                end
+                self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+            end)
+            AG._managerRegen = regen
+        end
+        AG._managerPending = true
+        AG._managerAnchor = anchorFrame
+        AG._managerRegen:RegisterEvent("PLAYER_REGEN_ENABLED")
         return
     end
     local f = self.manageFrame

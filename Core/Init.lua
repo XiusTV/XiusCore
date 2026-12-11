@@ -15,7 +15,7 @@ local remove = table.remove
 
 XiusUI = XiusUI or {}
 
-XiusUI.VERSION = "1.1.0"
+XiusUI.VERSION = "1.3.0"
 XiusUI.TITLE = "Xius Core"
 XiusUI.isCore = true
 
@@ -276,7 +276,6 @@ XiusUI.PAGE_ORDER = {
     { id = "Debug", label = "Debug", icon = "Interface\\Icons\\INV_Misc_PunchCards_Red" },
     { id = "Usage", label = "Addon Usage", icon = "Interface\\Icons\\INV_Gizmo_01" },
     { id = "GearSet", label = "Gear Set", icon = "Interface\\Icons\\INV_Chest_Plate_20" },
-    { id = "Maps", label = "Maps", icon = "Interface\\Icons\\INV_Misc_Map02" },
     { id = "KillStreak", label = "Kill Streak", icon = "Interface\\Icons\\Ability_DualWield" },
     { id = "SpellUpgrade", label = "Spell Upgrade", icon = "Interface\\Icons\\INV_Misc_Book_09" },
     { id = "LayerSwap", label = "Layer Swap", icon = "Interface\\AddOns\\XiusLayer\\Media\\logo" },

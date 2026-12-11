@@ -3126,8 +3126,9 @@ function H.SyncChatTools()
 end
 
 --------------------------------------------------------------------------------
--- Quest link copy: Shift inserts into chat, Ctrl (or plain click when no quest
--- UI opens) shows a fixed-size copy popup. Always hooksecurefunc SetItemRef.
+-- Quest link helper: Shift-click inserts into an open chat box. Plain click does
+-- nothing in XiusCore so Blizzard's quest ItemRefTooltip can show untainted.
+-- Never call CopyToClipboard / ChatFrame_OpenChat from SetItemRef (protected).
 --------------------------------------------------------------------------------
 
 function H.StripQuestLinkName(text)
@@ -3225,180 +3226,9 @@ function H.TryInsertQuestLink(chatLink)
     return true
 end
 
-function H.QuestCopyValue(mode, questName, chatLink, questID)
-    if mode == "link" then
-        return chatLink or ""
-    end
-    if mode == "id" then
-        return tostring(questID or "")
-    end
-    return questName or ""
-end
-
-function H.SetQuestCopyMode(mode)
-    local f = State.questCopy
-    if not f then
-        return
-    end
-    f.mode = mode or "name"
-    local value = H.QuestCopyValue(f.mode, f.questName, f.chatLink, f.questID)
-    if f.edit then
-        f.edit:SetText(value)
-        f.edit:SetFocus()
-        f.edit:HighlightText()
-    end
-    if f.pills then
-        for id, pill in pairs(f.pills) do
-            if pill.label then
-                if id == f.mode then
-                    pill.label:SetTextColor(Data.CHAT_GOLD[1], Data.CHAT_GOLD[2], Data.CHAT_GOLD[3], 1)
-                else
-                    pill.label:SetTextColor(0.78, 0.80, 0.84, 1)
-                end
-            end
-        end
-    end
-end
-
-function H.MakeQuestCopyPill(parent, id, label, x)
-    local gold = Data.CHAT_GOLD
-    local bg = Data.CHAT_BG
-    local pill = CreateFrame("Button", nil, parent)
-    pill:SetSize(108, 20)
-    pill:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", x, 8)
-    local fill = pill:CreateTexture(nil, "BACKGROUND")
-    fill:SetAllPoints(pill)
-    fill:SetColorTexture(bg[1], bg[2], bg[3], 1)
-    H.AddBorder(pill, gold, 0.85, 1)
-    local text = pill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    text:SetPoint("CENTER", pill, "CENTER", 0, 0)
-    text:SetText(label)
-    text:SetTextColor(0.78, 0.80, 0.84, 1)
-    pill.label = text
-    local glow = pill:CreateTexture(nil, "HIGHLIGHT")
-    glow:SetAllPoints(pill)
-    glow:SetColorTexture(gold[1], gold[2], gold[3], 0.14)
-    pill:SetScript("OnClick", function()
-        H.SetQuestCopyMode(id)
-    end)
-    return pill
-end
-
-function H.EnsureQuestCopyFrame()
-    if State.questCopy then
-        return State.questCopy
-    end
-    local gold = Data.CHAT_GOLD
-    local bg = Data.CHAT_BG
-    -- Fixed pixel size only. Never derive width from secret tooltip/chat geometry.
-    local f = CreateFrame("Frame", "XiusCoreQuestLinkCopyFrame", UIParent)
-    f:SetSize(360, 105)
-    f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
-    f:SetFrameStrata("DIALOG")
-    f:SetToplevel(true)
-    f:SetMovable(true)
-    f:EnableMouse(true)
-    f:SetClampedToScreen(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", function(self)
-        self:StartMoving()
-    end)
-    f:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-    end)
-    local back = f:CreateTexture(nil, "BACKGROUND")
-    back:SetAllPoints(f)
-    back:SetColorTexture(bg[1], bg[2], bg[3], 0.97)
-    H.AddBorder(f, gold, 1, 1)
-
-    f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    f.title:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -10)
-    f.title:SetTextColor(gold[1], gold[2], gold[3], 1)
-    f.title:SetText("Copy Quest Link")
-
-    local close = CreateFrame("Button", nil, f)
-    close:SetSize(18, 18)
-    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -8)
-    local closeBg = close:CreateTexture(nil, "BACKGROUND")
-    closeBg:SetAllPoints(close)
-    closeBg:SetColorTexture(bg[1], bg[2], bg[3], 1)
-    H.AddBorder(close, gold, 0.9, 1)
-    local closeText = close:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    closeText:SetPoint("CENTER", close, "CENTER", 0, 0)
-    closeText:SetTextColor(gold[1], gold[2], gold[3], 1)
-    closeText:SetText("X")
-    close:SetScript("OnClick", function()
-        f:Hide()
-    end)
-
-    local well = f:CreateTexture(nil, "BACKGROUND", nil, 1)
-    well:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -28)
-    well:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -28)
-    well:SetHeight(24)
-    well:SetColorTexture(0.05, 0.055, 0.07, 1)
-
-    local eb = CreateFrame("EditBox", nil, f)
-    eb:SetPoint("TOPLEFT", well, "TOPLEFT", 6, -3)
-    eb:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -6, 3)
-    eb:SetAutoFocus(false)
-    eb:SetFontObject(_G.ChatFontNormal or _G.GameFontHighlight)
-    eb:SetTextInsets(2, 2, 0, 0)
-    eb:SetScript("OnEscapePressed", function(self)
-        self:ClearFocus()
-        f:Hide()
-    end)
-    eb:SetScript("OnEnterPressed", function(self)
-        self:HighlightText()
-    end)
-    eb:SetScript("OnKeyUp", function(self, key)
-        key = H.PlainString(key)
-        if key == "C" and IsControlKeyDown and IsControlKeyDown() then
-            f:Hide()
-        end
-    end)
-    f.edit = eb
-    f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    f.hint:SetPoint("TOPLEFT", well, "BOTTOMLEFT", 0, -3)
-    f.hint:SetText("Ctrl+C to copy. Esc to close.")
-    f.pills = {
-        name = H.MakeQuestCopyPill(f, "name", "Quest Name", 12),
-        link = H.MakeQuestCopyPill(f, "link", "Chat Link", 126),
-        id = H.MakeQuestCopyPill(f, "id", "Quest ID", 240),
-    }
-    f:SetScript("OnHide", function()
-        eb:ClearFocus()
-    end)
-    f:Hide()
-    if _G.UISpecialFrames then
-        local present = false
-        for i = 1, #_G.UISpecialFrames do
-            if _G.UISpecialFrames[i] == "XiusCoreQuestLinkCopyFrame" then
-                present = true
-                break
-            end
-        end
-        if not present then
-            _G.UISpecialFrames[#_G.UISpecialFrames + 1] = "XiusCoreQuestLinkCopyFrame"
-        end
-    end
-    State.questCopy = f
-    return f
-end
-
-function H.OpenQuestLinkCopy(questName, chatLink, questID)
-    if not H.On("questLinkCopy") then
-        return
-    end
-    local f = H.EnsureQuestCopyFrame()
-    f.questName = questName or ("Quest " .. tostring(questID or "?"))
-    f.chatLink = chatLink or ""
-    f.questID = questID
-    f.title:SetText("Copy Quest Link")
-    f:Show()
-    f:Raise()
-    H.SetQuestCopyMode("name")
-end
-
+-- Forever blocks addon clipboard writes (CopyToClipboard → ADDON_ACTION_FORBIDDEN /
+-- UNKNOWN). Never call it, and never ChatFrame_OpenChat from SetItemRef — that also
+-- taints the quest ItemRefTooltip path. Plain click = Blizzard tip only.
 function H.OnSetItemRef(link, text, button)
     if not H.On("questLinkCopy") then
         return
@@ -3418,14 +3248,15 @@ function H.OnSetItemRef(link, text, button)
     end
     local shift = IsShiftKeyDown and IsShiftKeyDown()
     local ctrl = IsControlKeyDown and IsControlKeyDown()
-    if shift and not ctrl then
-        if H.ActiveChatEdit() then
-            H.TryInsertQuestLink(chatLink)
-        end
-        return
+    -- Shift-click only: insert into an already-active chat edit. No popup, no clipboard.
+    if shift and not ctrl and H.ActiveChatEdit() then
+        H.TryInsertQuestLink(chatLink)
     end
-    -- Open centered copy popup directly on quest link click so Ctrl+C works even if a map/quest window is open.
-    H.OpenQuestLinkCopy(questName, chatLink, questID)
+    local old = _G.XiusCoreQuestLinkCopyFrame
+    if old and old.Hide then
+        old:Hide()
+    end
+    State.questCopy = nil
 end
 
 function H.InstallChatHooks()

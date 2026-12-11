@@ -33,7 +33,7 @@ All modular **Xius** addons plug directly into **Xius Core**'s centralized setti
 | Lock All Frames | `/xius lock` |
 | Move Minimap Icon | `Drag` Minimap Icon |
 | Print Account Gold Breakdown | `/xius gold` |
-| Open Any Module Page Directly | `/xius <module>` *(e.g. `qol`, `tooltip`, `usage`, `gear`, `threat`, `xxp`, `xmark`, `xdead`, `xinst`, `xkill`, `xspell`, `xlayer`, `xgfx`, `xbug`)* |
+| Open Any Module Page Directly | `/xius <module>` *(e.g. `qol`, `tooltip`, `usage`, `gear`, `threat`, `xxp`, `xmark`, `xdead`, `xkill`, `xspell`, `xlayer`, `xgfx`, `xbug`)* |
 
 ---
 
@@ -45,7 +45,6 @@ Install only the modules you want—every addon integrates seamlessly into **Xiu
 | :--- | :--- | :--- | :--- |
 | **Xius Core** | `/xius` | Central settings hub, global frame mover, profiles & QoL toolkit | [CurseForge](https://www.curseforge.com/wow/addons/xius-core) \| [GitHub](https://github.com/XiusTV/XiusCore) |
 | **Xius Gear Set** | `/xgear` | Equipment sets, slot flyouts, mount/zone/spec auto-swaps & trinket queue | [CurseForge](https://www.curseforge.com/wow/addons/xius-gear-set/) \| [GitHub](https://github.com/XiusTV/XiusGearSet) |
-| **Xius Maps** | `/xmap`, `/xinst` | Unified World Map, Flight Map, Gathering Nodes, Dungeon/Raid/BG Maps, Boss Loot & Routes | [GitHub](https://github.com/XiusTV) |
 | **Xius It's Dead** | `/xdead` | Active DoT lethal-threshold prediction, bar overlays & portrait kill markers | [CurseForge](https://www.curseforge.com/wow/addons/xius-its-dead/) \| [GitHub](https://github.com/XiusTV/XiusItsDead) |
 | **Xius Kill Streak** | `/xkill` | Ten-tier escalating kill streak announcer, banner & audio callouts | [CurseForge](https://www.curseforge.com/wow/addons/xius-kill-streak) \| [GitHub](https://github.com/XiusTV/XiusKillStreak) |
 | **Xius Layer Swap** | `/xlayer` | Zone layer detection, layer-hop requests & automated swap hosting | [CurseForge](https://www.curseforge.com/wow/addons/xius-layer-swap/) \| [GitHub](https://github.com/XiusTV/XiusLayerSwap) |

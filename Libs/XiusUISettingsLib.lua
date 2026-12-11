@@ -240,15 +240,6 @@ Lib.catalog = {
         url = "https://www.curseforge.com/wow/addons/xius-gear-set/",
         addon = "XiusGearSet",
     },
-    Maps = {
-        id = "Maps",
-        menuTitle = "Maps",
-        title = "Xius Maps",
-        group = "Utilities & System",
-        order = 44,
-        description = "Unified World Map, Flight Map, Gathering Nodes, Dungeon/Raid/Battleground Maps, Boss Loot & Route Browser. Type /xmap or /xinst.",
-        addon = "XiusMaps",
-    },
     Debug = {
         id = "Debug",
         menuTitle = "Debug",
@@ -367,7 +358,7 @@ Lib.catalog = {
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Profiles" } },
     { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead" } },
-    { title = "Utilities & System", ids = { "QoL", "Maps", "FlightMap", "Tooltip", "Graphics", "Debug", "Usage", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
+    { title = "Utilities & System", ids = { "QoL", "FlightMap", "Tooltip", "Graphics", "Debug", "Usage", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
     { title = "Info", ids = { "About" } },
 }
 
@@ -460,7 +451,6 @@ local TITLE_BY_ID = {
     Marks = "Marks Bar",
     ItsDead = "It's Dead",
     GearSet = "Gear Set",
-    Maps = "Maps",
     Debug = "Debug",
     Usage = "Addon Usage",
     Graphics = "Max Graphics",
@@ -583,18 +573,6 @@ function Lib:RegisterModule(spec)
     end
     NormalizeSubTabs(spec)
     self.modules[spec.id] = spec
-    if spec.id == "Maps" then
-        self.modules.FlightMap = nil
-        for i = #self.order, 1, -1 do
-            if self.order[i] == "FlightMap" then
-                table.remove(self.order, i)
-            end
-        end
-        if self.sideButtons and self.sideButtons.FlightMap and self.sideContent then
-            self.sideButtons.FlightMap:Hide()
-            self.sideButtons.FlightMap = nil
-        end
-    end
     local cached = self.pageCache and self.pageCache[spec.id]
     if cached then
         cached:Hide()
@@ -732,25 +710,96 @@ function Lib:RefreshHost()
     end
 end
 
+local function SettingsLockdown()
+    if not InCombatLockdown then
+        return false
+    end
+    local ok, locked = pcall(InCombatLockdown)
+    if not ok then
+        return true
+    end
+    if XiusUI and XiusUI.Hidden and XiusUI:Hidden(locked) then
+        return true
+    end
+    return locked and true or false
+end
+
+-- Queue settings opens until lockdown ends so "after combat" always pops the window.
+local function DeferSettingsOpen(key, fn)
+    if type(fn) ~= "function" then
+        return false
+    end
+    if not SettingsLockdown() then
+        pcall(fn)
+        return true
+    end
+    if XiusCore and XiusCore.UseService then
+        local gate = XiusCore:UseService("CombatGate")
+        if gate and gate.Defer then
+            if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+                DEFAULT_CHAT_FRAME:AddMessage("|cffFFD100[Xius Core]|r Options open after combat.")
+            end
+            return gate:Defer(key or "xius-settings-open", fn)
+        end
+    end
+    Lib._openAfterCombat = Lib._openAfterCombat or {}
+    Lib._openAfterCombat[key or "default"] = fn
+    if not Lib._openRegen then
+        local watcher = CreateFrame("Frame")
+        watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
+        watcher:SetScript("OnEvent", function(self)
+            if SettingsLockdown() then
+                return
+            end
+            local pending = Lib._openAfterCombat
+            Lib._openAfterCombat = {}
+            self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+            if type(pending) == "table" then
+                for _, openFn in pairs(pending) do
+                    pcall(openFn)
+                end
+            end
+        end)
+        Lib._openRegen = watcher
+    else
+        Lib._openRegen:RegisterEvent("PLAYER_REGEN_ENABLED")
+    end
+    if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+        DEFAULT_CHAT_FRAME:AddMessage("|cffFFD100[Xius Core]|r Options open after combat.")
+    end
+    return true
+end
+
 function Lib:Open(page, subTab)
-    if self:UsesCoreWindow() then
-        XiusUI:OpenOptions(page, subTab)
-        return
-    end
-    self.mode = "modules"
-    self:CreateWindow()
-    if not self.frame then
-        return
-    end
-    if XiusUI and XiusUI.ProfileMode then
-        self.profileMode = XiusUI:ProfileMode()
-        self:RefreshFooter()
-    end
-    local targetPage = page or self.page or "General"
-    self._openingPage = true
-    self.frame:Show()
-    self._openingPage = false
-    self:ShowPage(targetPage, subTab)
+    DeferSettingsOpen("open:" .. tostring(page or "General") .. ":" .. tostring(subTab or ""), function()
+        if Lib:UsesCoreWindow() then
+            -- Avoid re-entering the OpenOptions defer wrapper mid-flush.
+            Lib.mode = "modules"
+            Lib:CreateWindow()
+            if Lib.frame then
+                local targetPage = page or Lib.page or "General"
+                Lib._openingPage = true
+                Lib.frame:Show()
+                Lib._openingPage = false
+                Lib:ShowPage(targetPage, subTab)
+            end
+            return
+        end
+        Lib.mode = "modules"
+        Lib:CreateWindow()
+        if not Lib.frame then
+            return
+        end
+        if XiusUI and XiusUI.ProfileMode then
+            Lib.profileMode = XiusUI:ProfileMode()
+            Lib:RefreshFooter()
+        end
+        local targetPage = page or Lib.page or "General"
+        Lib._openingPage = true
+        Lib.frame:Show()
+        Lib._openingPage = false
+        Lib:ShowPage(targetPage, subTab)
+    end)
 end
 
 function Lib:OpenModule(id, subTab)
@@ -758,14 +807,7 @@ function Lib:OpenModule(id, subTab)
 end
 
 function Lib:Toggle(page, subTab)
-    if self:UsesCoreWindow() then
-        if XiusUI.ToggleOptions then
-            XiusUI:ToggleOptions(page, subTab)
-        else
-            XiusUI:OpenOptions(page, subTab)
-        end
-        return
-    end
+    -- Closing while shown is always safe in combat; only opening is deferred.
     self:CreateWindow()
     local spec = page and self.modules and self.modules[page]
     local sameSubTab = not subTab or not spec or spec.activeSubTab == subTab
@@ -2248,7 +2290,6 @@ Lib.SEARCH_KEYWORDS = {
     ItsDead = "its dead it's dead lethal dot finisher execute nameplate",
     XPRep = "xp rep experience rested reputation tracker",
     QoL = "quality of life qol loot vendor repair pvp afk quest chat summon",
-    Maps = "maps world map flight map dungeon raid boss loot routes gathering waypoint",
     Threat = "threat meter aggro tank warning",
     Marks = "marks bar raid target world marker",
     Graphics = "max graphics view distance lighting preset fps",
@@ -2506,7 +2547,7 @@ function Lib:ApplySearch()
         end
     end
 
-    -- If the user searched the category name itself (e.g. "Maps" or "Threat") with zero row hits,
+    -- If the user searched the category name itself (e.g. "Threat") with zero row hits,
     -- keep the category's normal rows visible instead of blanking the panel.
     local showFullCategory = (query ~= "" and not anyRowMatch and self.searchHits and self.searchHits[self.page] ~= nil)
 
@@ -4038,10 +4079,8 @@ function Lib:RebuildSidebar()
         sideGroups[#sideGroups + 1] = grpRec
         y = y - 16
         local ids = group.ids or {}
-        local xiusMapsActive = (_G.XiusMaps ~= nil) or (C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("XiusMaps"))
         for n = 1, #ids do
             local id = ids[n]
-            if not (id == "FlightMap" and xiusMapsActive) then
             local entry = self:CatalogEntry(id) or { id = id, menuTitle = id }
             local tab = CreateFrame("Button", nil, content)
             tab:SetHeight(20)
@@ -4115,7 +4154,6 @@ function Lib:RebuildSidebar()
                 end)
             end
             y = y - 22
-            end
         end
     end
     local listHeight = 12 - y

@@ -3,7 +3,7 @@ local addonName, ns = ...
 --[[
     Built-in quest log collapse arrow (Quality of Life).
     Lives in XiusCoreDB.qol.questLogCollapse.
-    Works on the default world-map quest list and XiusMaps.
+    Works on the default world-map quest list.
     All Show/Hide/SetShown work is deferred while InCombatLockdown().
 ]]
 
@@ -431,12 +431,6 @@ end
 ns.QuestLogCollapse = ns.QuestLogCollapse or {}
 
 function ns.QuestLogCollapse.IsInstanceMapActive(map)
-    if type(_G.XiusMaps_IsInstanceViewActive) == "function" then
-        local ok, active = pcall(_G.XiusMaps_IsInstanceViewActive)
-        if ok and SafeBool(active) then
-            return true
-        end
-    end
     if map and map.GetMapID and C_Map and C_Map.GetMapInfo then
         local ok, rawID = pcall(map.GetMapID, map)
         local id = ok and SafeNumber(rawID, nil) or nil
@@ -924,7 +918,7 @@ XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
     if IsSecret(name) then
         return
     end
-    if name == "Blizzard_WorldMap" or name == "XiusMaps" or name == "XiusCore" then
+    if name == "Blizzard_WorldMap" or name == "XiusCore" then
         TrySetup()
     end
 end)

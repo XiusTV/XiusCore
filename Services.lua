@@ -41,6 +41,7 @@ local tonumber = tonumber
 local next = next
 local format = string.format
 local floor = math.floor
+local abs = math.abs
 local sort = table.sort
 local concat = table.concat
 local remove = table.remove
@@ -1712,15 +1713,25 @@ end
 -- CombatGate — one regen listener, queued out-of-combat UI work
 ---------------------------------------------------------------------------
 
-function S.CombatNow()
+-- Lockdown only. UnitAffectingCombat can stay true (or secret) after regen and
+-- must not block draining the defer queue, or "opens after combat" never runs.
+function S.CombatLockdown()
     if InCombatLockdown then
         local ok, locked = pcall(InCombatLockdown)
         if not ok or S.Hidden(locked) or locked == true then
             return true
         end
     end
+    return false
+end
+
+function S.CombatNow()
+    if S.CombatLockdown() then
+        return true
+    end
     if UnitAffectingCombat then
         local ok, fighting = pcall(UnitAffectingCombat, "player")
+        -- Treat unreadable/secret as combat for safety, but never for flush gating.
         if not ok or S.Hidden(fighting) or fighting == true then
             return true
         end
@@ -1729,7 +1740,8 @@ function S.CombatNow()
 end
 
 function S.CombatFlush(state)
-    if S.CombatNow() then
+    -- PLAYER_REGEN_ENABLED means lockdown is over. Always drain.
+    if S.CombatLockdown() then
         return
     end
     local order = state.order
@@ -1760,7 +1772,16 @@ function S.MakeCombatGate()
             XiusCore:FireCallback("XIUS_COMBAT_ENTER")
         elseif event == "PLAYER_REGEN_ENABLED" then
             state.inCombat = false
+            -- Drain now; if anything re-queues while still "affecting combat",
+            -- a short follow-up pass catches it once lockdown is definitely clear.
             S.CombatFlush(state)
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.15, function()
+                    if not S.CombatLockdown() then
+                        S.CombatFlush(state)
+                    end
+                end)
+            end
             XiusCore:FireCallback("XIUS_COMBAT_LEAVE")
         end
     end)
@@ -1771,11 +1792,15 @@ function S.MakeCombatGate()
         InCombat = function()
             return S.CombatNow()
         end,
+        InLockdown = function()
+            return S.CombatLockdown()
+        end,
         Defer = function(_, key, fn)
             if type(fn) ~= "function" then
                 return false
             end
-            if not S.CombatNow() then
+            -- Settings / UI opens only need lockdown clear, not UnitAffectingCombat.
+            if not S.CombatLockdown() then
                 pcall(fn)
                 return true
             end
@@ -1788,6 +1813,9 @@ function S.MakeCombatGate()
             end
             state.queue[key] = fn
             return true
+        end,
+        Flush = function()
+            S.CombatFlush(state)
         end,
     }
 end
@@ -1917,6 +1945,28 @@ end
 -- TooltipBus — item, unit, and spell post-calls, one ordered list each
 ---------------------------------------------------------------------------
 
+function S.IsCompareTooltip(tooltip)
+    local name
+    if type(tooltip) == "table" and tooltip.GetName then
+        local ok, value = pcall(tooltip.GetName, tooltip)
+        if ok then
+            name = S.Str(value)
+        end
+    end
+    if type(name) ~= "string" or name == "" then
+        return false
+    end
+    -- Forever Equipped panels + ItemRef compares. Writing lines or re-anchoring
+    -- these while the client rebuilds them causes the Equipped tip to blink.
+    if name == "ShoppingTooltip1" or name == "ShoppingTooltip2" or name == "ShoppingTooltip3" then
+        return true
+    end
+    if name == "ItemRefShoppingTooltip1" or name == "ItemRefShoppingTooltip2" or name == "ItemRefShoppingTooltip3" then
+        return true
+    end
+    return name:find("ShoppingTooltip", 1, true) ~= nil
+end
+
 function S.SkipTooltip(tooltip)
     if (S.tipDepth or 0) > 0 then
         return true
@@ -1925,6 +1975,9 @@ function S.SkipTooltip(tooltip)
         return true
     end
     if tooltip.xiusScanner then
+        return true
+    end
+    if S.IsCompareTooltip(tooltip) then
         return true
     end
     if tooltip.IsForbidden then
@@ -1996,6 +2049,8 @@ end
 
 function S.OnItemTooltip(tooltip, data)
     S.DispatchTooltip(S.TipChannel("Item"), tooltip, data)
+    -- Do not re-anchor ShoppingTooltip here. Forever rebuilds Equipped compare
+    -- tips often; ClearAllPoints from Xius made the Equipped panel blink.
 end
 
 function S.OnUnitTooltip(tooltip, data)
@@ -2004,6 +2059,94 @@ end
 
 function S.OnSpellTooltip(tooltip, data)
     S.DispatchTooltip(S.TipChannel("Spell"), tooltip, data)
+end
+
+---------------------------------------------------------------------------
+-- Compare-tooltip spacing — keep ShoppingTooltip1/2 clear of GameTooltip /
+-- ItemRefTooltip after other addons add lines and change the tip width.
+--
+-- Must NOT re-anchor from ShoppingTooltip OnSizeChanged: ClearAllPoints/
+-- SetPoint on those tips fires size/layout again and blinks the Equipped tip.
+---------------------------------------------------------------------------
+
+S.COMPARE_GAP = 8
+
+function S.TipEdge(frame, method)
+    if type(frame) ~= "table" or type(frame[method]) ~= "function" then
+        return nil
+    end
+    local ok, value = pcall(frame[method], frame)
+    if not ok then
+        return nil
+    end
+    return S.Num(value)
+end
+
+function S.TipIsShown(frame)
+    if type(frame) ~= "table" or not frame.IsShown then
+        return false
+    end
+    local ok, shown = pcall(frame.IsShown, frame)
+    return ok and shown and true or false
+end
+
+function S.ResolveComparePrimary(preferred)
+    if preferred and S.TipIsShown(preferred) and not S.FrameHasSecrets(preferred) then
+        return preferred
+    end
+    local itemRef = _G.ItemRefTooltip
+    if itemRef and S.TipIsShown(itemRef) and not S.FrameHasSecrets(itemRef) then
+        return itemRef
+    end
+    local game = _G.GameTooltip
+    if game and S.TipIsShown(game) and not S.FrameHasSecrets(game) then
+        return game
+    end
+    local atlas = _G.AtlasLootTooltip
+    if atlas and S.TipIsShown(atlas) and not S.FrameHasSecrets(atlas) then
+        return atlas
+    end
+    return nil
+end
+
+-- True when tip is already parked exactly where we want it (avoids thrash/blink).
+function S.TipHasComparePoint(tip, point, relativeTo, relativePoint, xOff, yOff)
+    if type(tip) ~= "table" or type(tip.GetPoint) ~= "function" then
+        return false
+    end
+    if type(tip.GetNumPoints) == "function" then
+        local okN, n = pcall(tip.GetNumPoints, tip)
+        if okN and S.Num(n) ~= 1 then
+            return false
+        end
+    end
+    local ok, p, rel, rp, x, y = pcall(tip.GetPoint, tip, 1)
+    if not ok or p ~= point or rel ~= relativeTo or rp ~= relativePoint then
+        return false
+    end
+    x, y = S.Num(x), S.Num(y)
+    if not x or not y then
+        return false
+    end
+    return abs(x - xOff) < 0.51 and abs(y - yOff) < 0.51
+end
+
+-- Intentionally disabled on Forever: re-anchoring ShoppingTooltip while the
+-- client refreshes Equipped compare content makes the Equipped tip blink.
+function S.SpaceCompareTooltips(_primary)
+    return
+end
+
+function S.ScheduleCompareSpace(_primary)
+    return
+end
+
+function S.HookCompareTip(_name)
+    return false
+end
+
+function S.InstallCompareSpaceHooks()
+    S.compareHooksInstalled = true
 end
 
 function S.SortTipChannel(channel)
@@ -2096,11 +2239,13 @@ function S.MakeTooltipBus()
     elseif XiusCore.Print then
         XiusCore:Print("TooltipDataProcessor is not available.", true)
     end
+    S.InstallCompareSpaceHooks()
     return {
         Add = S.TipAdd,
         Remove = S.TipRemove,
         AddChannel = S.TipAddChannel,
         RemoveChannel = S.TipRemoveChannel,
+        SpaceCompare = S.SpaceCompareTooltips,
     }
 end
 
@@ -3248,3 +3393,19 @@ XiusCore:RegisterService("RosterBus", S.MakeRosterBus)
 XiusCore:RegisterService("SpellCache", S.MakeSpellCache)
 XiusCore:RegisterService("QuestCache", S.MakeQuestCache)
 XiusCore:RegisterService("AuraCache", S.MakeAuraCache)
+
+-- Compare-tooltip spacing must run even before any module asks for TooltipBus.
+S.InstallCompareSpaceHooks()
+if C_Timer and C_Timer.After then
+    C_Timer.After(0, function()
+        -- Warm the bus so item post-calls also re-gap after AtlasLoot grows the tip.
+        if XiusCore.UseService then
+            XiusCore:UseService("TooltipBus")
+        end
+        S.InstallCompareSpaceHooks()
+    end)
+    -- AtlasLoot creates its tip after load; pick it up once the world is ready.
+    C_Timer.After(1, function()
+        S.InstallCompareSpaceHooks()
+    end)
+end

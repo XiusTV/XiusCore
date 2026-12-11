@@ -194,13 +194,6 @@ function XiusUI:ApplyProfileModules()
     if streak and streak.ApplySettings then
         pcall(streak.ApplySettings, streak)
     end
-    local xmaps = _G.XiusMaps
-    if type(xmaps) == "table" then
-        local wmod = xmaps.GetModule and xmaps:GetModule("worldmap")
-        if wmod and wmod.Refresh then pcall(wmod.Refresh, wmod) end
-        if xmaps.Tweaks and xmaps.Tweaks.ApplyAll then pcall(xmaps.Tweaks.ApplyAll, false) end
-        if xmaps.Flight and xmaps.Flight.OnConfigChanged then pcall(xmaps.Flight.OnConfigChanged) end
-    end
 end
 
 function XiusUI:CharacterKey()
@@ -437,24 +430,75 @@ local function Trim(text)
     return gsub(gsub(tostring(text or ""), "^%s+", ""), "%s+$", "")
 end
 
-function XiusUI:OpenOptions(page, subTab)
-    local lib = SettingsLib()
-    if lib and lib.Open then
-        lib:Open(page, subTab)
-        if lib.EnforceStrata then
-            lib:EnforceStrata()
+local function OptionsInLockdown()
+    if InCombatLockdown then
+        local ok, locked = pcall(InCombatLockdown)
+        if not ok then
+            return true
+        end
+        if XiusUI.Hidden and XiusUI:Hidden(locked) then
+            return true
+        end
+        return locked and true or false
+    end
+    return false
+end
+
+local function DeferOptionsOpen(key, fn)
+    if type(fn) ~= "function" then
+        return false
+    end
+    if not OptionsInLockdown() then
+        pcall(fn)
+        return true
+    end
+    if XiusCore and XiusCore.UseService then
+        local gate = XiusCore:UseService("CombatGate")
+        if gate and gate.Defer then
+            if XiusUI.Print then
+                XiusUI:Print("Options open after combat.", true)
+            end
+            return gate:Defer(key or "xius-open-options", fn)
         end
     end
+    -- Fallback if CombatGate is unavailable: watch regen once.
+    local watcher = CreateFrame("Frame")
+    if XiusUI.Print then
+        XiusUI:Print("Options open after combat.", true)
+    end
+    watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
+    watcher:SetScript("OnEvent", function(self)
+        self:UnregisterAllEvents()
+        self:SetScript("OnEvent", nil)
+        if not OptionsInLockdown() then
+            pcall(fn)
+        end
+    end)
+    return true
+end
+
+function XiusUI:OpenOptions(page, subTab)
+    DeferOptionsOpen("xius-open:" .. tostring(page or "General"), function()
+        local lib = SettingsLib()
+        if lib and lib.Open then
+            lib:Open(page, subTab)
+            if lib.EnforceStrata then
+                lib:EnforceStrata()
+            end
+        end
+    end)
 end
 
 function XiusUI:ToggleOptions(page, subTab)
-    local lib = SettingsLib()
-    if lib and lib.Toggle then
-        lib:Toggle(page, subTab)
-        if lib.EnforceStrata then
-            lib:EnforceStrata()
+    DeferOptionsOpen("xius-toggle:" .. tostring(page or "General"), function()
+        local lib = SettingsLib()
+        if lib and lib.Toggle then
+            lib:Toggle(page, subTab)
+            if lib.EnforceStrata then
+                lib:EnforceStrata()
+            end
         end
-    end
+    end)
 end
 
 local SLASH_PAGES = {
@@ -473,12 +517,6 @@ local SLASH_PAGES = {
     gear = "GearSet",
     xgs = "GearSet",
     xiusgearset = "GearSet",
-    instances = "Maps",
-    instance = "Maps",
-    dungeon = "Maps",
-    dungeons = "Maps",
-    xi = "Maps",
-    xiusinstances = "Maps",
     debug = "Debug",
     xdebug = "Debug",
     xiusdebug = "Debug",
@@ -506,11 +544,6 @@ local SLASH_PAGES = {
     tip = "Tooltip",
     flight = "FlightMap",
     flightmap = "FlightMap",
-    map = "Maps",
-    maps = "Maps",
-    xmap = "Maps",
-    xmaps = "Maps",
-    xiusmaps = "Maps",
     usage = "Usage",
     -- Standard Xius slash names also work as /xius <name>.
     xthreat = "Threat",
@@ -518,7 +551,6 @@ local SLASH_PAGES = {
     xmark = "Marks",
     xdead = "ItsDead",
     xgear = "GearSet",
-    xinst = "Maps",
     xbug = "Debug",
     xgfx = "Graphics",
     xkill = "KillStreak",
@@ -556,10 +588,6 @@ SlashCmdList.XIUSUI = function(message)
         Lib:Open("ItsDead")
     elseif text == "gear set" or text == "gearset" then
         Lib:Open("GearSet")
-    elseif text == "instances" or text == "instance" or text == "dungeon" or text == "dungeons" or text == "xi" or text == "xinst" then
-        Lib:Open("Maps", "dungeons")
-    elseif (text == "flight" or text == "flightmap") and (_G.XiusMaps ~= nil) then
-        Lib:Open("Maps", "flightmap")
     elseif text == "debug" or text == "xdebug" or text == "xius debug" then
         Lib:Open("Debug")
     elseif text == "gold" then
@@ -572,7 +600,7 @@ SlashCmdList.XIUSUI = function(message)
     elseif SLASH_PAGES[text] then
         Lib:Open(SLASH_PAGES[text])
     elseif text == "help" then
-        XiusUI:Print("Commands: /xius, /xius unlock, /xius lock, /xius gold, /xius threat, /xius xp, /xius marks, /xius itsdead, /xius dead, /xius gearset, /xius gear, /xius instances, /xius debug, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer, /xius flight, /xius tooltip, /xius usage, /xusage.")
+        XiusUI:Print("Commands: /xius, /xius unlock, /xius lock, /xius gold, /xius threat, /xius xp, /xius marks, /xius itsdead, /xius dead, /xius gearset, /xius gear, /xius debug, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer, /xius flight, /xius tooltip, /xius usage, /xusage.")
     else
         Lib:Open()
     end

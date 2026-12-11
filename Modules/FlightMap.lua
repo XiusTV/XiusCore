@@ -160,22 +160,6 @@ local function Clamp(val, lo, hi)
     return val
 end
 
-local function AddonLoaded(name)
-    if C_AddOns and C_AddOns.IsAddOnLoaded then
-        local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, name)
-        if ok and not IsSecret(loaded) then
-            return loaded and true or false
-        end
-    end
-    if IsAddOnLoaded then
-        local ok, loaded = pcall(IsAddOnLoaded, name)
-        if ok and not IsSecret(loaded) then
-            return loaded and true or false
-        end
-    end
-    return false
-end
-
 local function CoreDB()
     if XiusUI and XiusUI.CoreDB then
         return XiusUI:CoreDB()
@@ -1439,18 +1423,7 @@ end
 -- Lifecycle: TAXIMAP_OPENED / TAXIMAP_CLOSED / Apply
 --------------------------------------------------------------------------------
 
-local function YieldToXiusMaps()
-    return (_G.XiusMaps ~= nil) or AddonLoaded("XiusMaps")
-end
-
-function FM:IsYieldedToXiusMaps()
-    return YieldToXiusMaps()
-end
-
 function FM:OnTaxiOpened()
-    if YieldToXiusMaps() then
-        return
-    end
     -- Retail FlightMapFrame path
     if _G.FlightMapFrame and _G.FlightMapFrame:IsShown() then
         EnsureRetailFlightMapHooked()
@@ -1519,20 +1492,6 @@ function FM:OnTaxiClosed()
 end
 
 function FM:Apply()
-    if YieldToXiusMaps() then
-        if taxiState.initialized and taxiState.active then
-            taxiState.active = false
-            StopViewportMotion()
-            ResetZoomSmooth(true)
-            AttachTaxiMapToCanvas(false)
-            SyncTaxiPins(ZOOM_MIN)
-            if taxiState.footerBar then
-                taxiState.footerBar:SetScript("OnUpdate", nil)
-                taxiState.footerBar:Hide()
-            end
-        end
-        return
-    end
     local db = self:GetDB()
 
     -- Live update if Retail FlightMapFrame is open
@@ -1609,11 +1568,7 @@ if XiusUI and XiusUI.RegisterEvent then
 
     XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
         if name == "Blizzard_FlightMap" then
-            if not YieldToXiusMaps() then
-                EnsureRetailFlightMapHooked()
-            end
-        elseif name == "XiusMaps" then
-            FM:Apply()
+            EnsureRetailFlightMapHooked()
         end
     end)
 end

@@ -322,7 +322,7 @@ Lib:RegisterModule({
                 return Flag("questLinkCopy", true)
             end, function(value)
                 SetQoL("questLinkCopy", value)
-            end, "Shift-click inserts a quest link into the active chat box. Clicking opens a compact copy window with Quest Name, Chat Link, or Quest ID already selected for Ctrl+C.")
+            end, "Shift-click inserts a quest link into the active chat box. A normal click only shows Blizzard's quest tip (no popup, no clipboard — Forever blocks addon clipboard writes).")
             api:AddButtonRow("Clear saved chat", "Clear Saved Chat", function()
                 local chat = XiusUI.modules and XiusUI.modules.ChatHistory
                 if chat and chat.Clear then
@@ -679,9 +679,6 @@ Lib:RegisterModule({
             api:AddNote("Enable XiusLayer to configure layer swapping and hosting.")
             return
         end
-        api:AddNote("Type /xlayer to open the Layer Swap panel. The Xius Core minimap icon opens Settings with Left-Click, toggles frame movers with Right-Click, and moves with Drag.")
-        api:AddNote("Blizzard's 1.60.1 hotfix obfuscated layer IDs inside UnitGUID and made restricted unit identities secret values. Xius Layer Swap can no longer read a numeric layer, so Request Layer Swap uses smart host rotation: each online addon host is skipped for 5 minutes after a request, and the next click asks a different host.")
-        api:AddNote("Addon users share a peer layer graph. While grouped in the same zone, a visible party member is your cluster and a hidden one is a confirmed different layer. Swap requests ask a different cluster first, then unknown hosts, and skip your own cluster. After you join a host, click the phase arrow above chat. Auto-leave waits until that shift finishes or the phase timer ends.")
         api:AddSection("Hosting")
         api:AddCheckbox("Host swaps for others", layer.isHosting, layer.setHosting, "Invite players who ask for a layer while you are alone.")
         api:AddCheckbox("Pause hosting in combat", layer.getCombatPause, layer.setCombatPause, "Stop inviting while you are in combat.")
