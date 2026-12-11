@@ -371,8 +371,8 @@ function XiusUI:RegisterModule(name, moduleTable)
     if name == "SpellRanks" then
         name = "SpellUpgrade"
     end
-    -- Layer Swap (XiusLayer) stays allowed. Retired satellites stay blocked.
-    if name == "OpenFlightPath" or name == "XiusOpenFlightPath" or name == "QuestCollapser" then
+    -- Retired satellites stay blocked.
+    if name == "QuestCollapser" then
         return
     end
     moduleTable = moduleTable or {}

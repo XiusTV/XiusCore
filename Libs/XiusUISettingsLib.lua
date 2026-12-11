@@ -288,15 +288,6 @@ Lib.catalog = {
         url = "https://www.curseforge.com/wow/addons/xius-kill-streak/",
         addon = "XiusKillStreak",
     },
-    FlightMap = {
-        id = "FlightMap",
-        menuTitle = "Flight Map",
-        title = "Flight Map",
-        group = "Utilities & System",
-        order = 45,
-        builtin = true,
-        description = "Replaces the flight master map with sharper art, zoom, and zone readouts.",
-    },
     Tooltip = {
         id = "Tooltip",
         menuTitle = "Tooltip",
@@ -358,7 +349,7 @@ Lib.catalog = {
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Profiles" } },
     { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead" } },
-    { title = "Utilities & System", ids = { "QoL", "FlightMap", "Tooltip", "Graphics", "Debug", "Usage", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
+    { title = "Utilities & System", ids = { "QoL", "Tooltip", "Graphics", "Debug", "Usage", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
     { title = "Info", ids = { "About" } },
 }
 
@@ -456,7 +447,6 @@ local TITLE_BY_ID = {
     Graphics = "Max Graphics",
     QoL = "Quality of Life",
     KillStreak = "Kill Streak",
-    FlightMap = "Flight Map",
     Tooltip = "Tooltip",
     SpellUpgrade = "Spell Upgrade",
     SpellRanks = "Spell Upgrade",
@@ -551,10 +541,6 @@ function Lib:RegisterModule(spec)
     end
     if spec.id == "SpellRanks" then
         spec.id = "SpellUpgrade"
-    end
-    -- Retired satellites stay blocked. Layer Swap (XiusLayer) remains in the suite.
-    if spec.id == "OpenFlightPath" or spec.id == "XiusOpenFlightPath" then
-        return nil
     end
     local entry = self:CatalogEntry(spec.id)
     local existing = self.modules[spec.id]
@@ -3575,9 +3561,6 @@ function Lib:ShowPage(pageId, subTab)
     end
     if pageId == "SpellRanks" then
         pageId = "SpellUpgrade"
-    end
-    if pageId == "OpenFlightPath" or pageId == "XiusOpenFlightPath" then
-        pageId = "General"
     end
     if not pageId or not (self:CatalogEntry(pageId) or self:IsModuleActive(pageId)) then
         pageId = "General"

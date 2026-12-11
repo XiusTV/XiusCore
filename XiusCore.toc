@@ -1,4 +1,4 @@
-## Interface: 16001
+## Interface: 11508, 20505, 16001
 ## Title: |cffFFD100Xius|r Core
 ## Notes: Central settings hub, global frame mover, profiles, and Quality of Life toolkit for the Xius addon suite. Type /xius
 ## Author: Xius
@@ -27,7 +27,6 @@ Modules/PvPAFK.lua
 Modules/QuestLogCollapse.lua
 Modules/ChatHistory.lua
 Modules/AccountGold.lua
-Modules/FlightMap.lua
 Modules/UnitTooltip.lua
 Modules/AddonUsage.lua
 Core/Minimap.lua

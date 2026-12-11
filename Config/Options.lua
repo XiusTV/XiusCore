@@ -36,8 +36,8 @@ function UI:ApplyLibraryPolicy()
     end
 end
 
-local PROFILE_KEYS = { "general", "quest", "qol", "flightMap", "tooltip", "threat", "xprep", "graphics", "marks", "killstreak", "itsdead" }
-local CORE_PROFILE_KEYS = { general = true, qol = true, flightMap = true, tooltip = true }
+local PROFILE_KEYS = { "general", "quest", "qol", "tooltip", "threat", "xprep", "graphics", "marks", "killstreak", "itsdead" }
+local CORE_PROFILE_KEYS = { general = true, qol = true, tooltip = true }
 
 local function CopyValue(value, seen)
     if type(value) ~= "table" then
@@ -165,10 +165,6 @@ function XiusUI:ApplyProfileModules()
     local afk = modules.PvPAFK
     if afk and afk.Apply then
         pcall(afk.Apply, afk)
-    end
-    local flightMap = modules.FlightMap
-    if flightMap and flightMap.Apply then
-        pcall(flightMap.Apply, flightMap)
     end
     local tooltip = modules.Tooltip
     if tooltip and tooltip.Apply then
@@ -542,8 +538,6 @@ local SLASH_PAGES = {
     tooltip = "Tooltip",
     tooltips = "Tooltip",
     tip = "Tooltip",
-    flight = "FlightMap",
-    flightmap = "FlightMap",
     usage = "Usage",
     -- Standard Xius slash names also work as /xius <name>.
     xthreat = "Threat",
@@ -600,7 +594,7 @@ SlashCmdList.XIUSUI = function(message)
     elseif SLASH_PAGES[text] then
         Lib:Open(SLASH_PAGES[text])
     elseif text == "help" then
-        XiusUI:Print("Commands: /xius, /xius unlock, /xius lock, /xius gold, /xius threat, /xius xp, /xius marks, /xius itsdead, /xius dead, /xius gearset, /xius gear, /xius debug, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer, /xius flight, /xius tooltip, /xius usage, /xusage.")
+        XiusUI:Print("Commands: /xius, /xius unlock, /xius lock, /xius gold, /xius threat, /xius xp, /xius marks, /xius itsdead, /xius dead, /xius gearset, /xius gear, /xius debug, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer, /xius tooltip, /xius usage, /xusage.")
     else
         Lib:Open()
     end

@@ -27,7 +27,6 @@ Modules/PvPAFK.lua
 Modules/QuestLogCollapse.lua
 Modules/ChatHistory.lua
 Modules/AccountGold.lua
-Modules/FlightMap.lua
 Modules/UnitTooltip.lua
 Modules/AddonUsage.lua
 Core/Minimap.lua

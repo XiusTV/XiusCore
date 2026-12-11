@@ -1,0 +1,6 @@
+package-as: XiusCore
+
+ignore:
+  - .github
+  - .gitignore
+  - "*.zip"
