@@ -1,67 +1,67 @@
 # Xius Core
 
-**Xius Core** is the modular foundation hub and Quality of Life toolkit for the **Xius AddOn Suite** in **World of Warcraft: Forever** and **Retail**.
+> Central settings hub, shared services, and Quality of Life toolkit for the Xius addon suite.
 
-All modular **Xius** addons plug directly into **Xius Core**'s centralized settings window, global frame mover system, profile manager, and shared combat-safe services—while keeping every module lightweight, fast, and optional.
+## Overview
 
----
+**Xius Core** is the foundation addon for the Xius suite. It provides one dark-mode settings window, a global frame unlock/mover system, profile switching, and shared combat-safe services that other Xius modules plug into.
 
-## Core Features
+Install Core first, then enable only the companion modules you want. Every module opens from the same `/xius` workspace.
 
-* **Unified Settings Workspace (`/xius`):** Movable, resizable, live-searchable dark-mode configuration window that automatically organizes every installed **Xius** addon in one place.
-* **Global Frame Mover & Unlock Mode:** Unlock, drag, and position every registered **Xius** HUD element across your screen with a single toggle (`Right-Click` the minimap icon, `/xius unlock`, or click **Unlock Frames**). Automatically re-locks when the window closes.
-* **Profile Management:** Instant switching between **Global** (account-wide) and **Per-Character** profiles across the suite.
-* **Account-Wide Gold Tracking:** Hover the bag coin display (or run `/xius gold`) to see class-colored gold totals across every character and realm, sorted richest first, with an account total.
-* **Enhanced Player Tooltips:** Displays `<Guild Name>` and optional guild rank on player tooltips with custom colors for your guild and other guilds, including throttled background lookups for out-of-range group members.
-* **Class QoL:** Class-specific tools in one place (`/xius class`). Starts with a MiniDruidMana-style Druid mana bar (forms + five-second rule); more class sections can be added over time.
-* **Persistent Chat History:** Saves up to 200 lines per chat window (excluding the Combat Log) across reloads and relogs with clickable item, spell, and trade links preserved.
-* **Built-In Addon Usage Profiler:** Live, on-demand memory and CPU table (with search, Xius-suite filter, sorting, garbage collection, and optional Top 15 Game Menu tooltip) that uses zero resources when closed.
-* **Opt-In Quality of Life Toolkit:**
-  * **Loot & Vendors:** Faster auto-loot (hold `Shift` to bypass), automatic gray-item selling, and automatic repair (personal gold or guild bank first).
-  * **Training & Quests:** One-click **Train All** button on class and profession trainers, quest log collapse arrow on the World Map seam, difficulty-colored quest levels, and optional auto-accept/turn-in quests, summons, non-combat resurrections, and cinematic skip confirmations.
-  * **Social & Group:** Per-character persistent default group role (Tank / Healer / Damage), whisper-keyword auto-invite (optional friends/guild-only filter, automatic raid conversion above 5 players), friend/guild auto-accept, stranger duel/pet-duel/guild-invite blocking, and battleground auto-release.
-  * **Interface & Combat:** Hide default Blizzard Party & Raid frames (leaving Player, Target, and Focus frames untouched), class-colored unit frame name backgrounds, character-sheet durability readout with repair-cost tooltip, auto-stand/dismount, easy item destroy (`DELETE` auto-fill), red error text hiding, and mount/train emote muting.
-* **Combat-Safe & Secret-Value Guarded:** Built with combat-lockdown deferral queues and secret-value protection so UI operations never cause errors or action blocks in combat.
+## Features
 
----
+- **Unified settings workspace** — Movable, resizable, searchable dark-mode config window that lists every installed Xius addon in one place
+- **Global frame unlock** — Unlock and drag registered Xius HUD frames together (`/xius unlock`, **Unlock Frames**, or right-click the minimap icon); frames re-lock when you close unlock mode
+- **Profile management** — Switch between account-wide and per-character profiles across the suite
+- **Shared services** — Lazy combat-safe helpers other Xius addons use (inventory/spec caches, tooltip bus, combat gate, secret-value guards, zone/roster buses, and more)
+- **Account gold tracker** — Hover the bag coin display (or run `/xius gold`) for class-colored gold totals across characters and realms
+- **Player tooltip extras** — Guild name and optional guild rank colors on player tooltips
+- **Class QoL** — Class tools under `/xius class`, starting with a Druid mana bar (forms + five-second rule)
+- **Persistent chat history** — Keeps recent chat lines across reloads/relogs (Combat Log excluded), with clickable links preserved
+- **Addon usage profiler** — On-demand memory/CPU table with search, suite filter, sorting, and garbage collection (idle when closed)
+- **Optional Quality of Life toolkit**
+  - Loot & vendors: faster auto-loot, auto-sell grays, auto-repair
+  - Training & quests: Train All, quest log collapse on the map, difficulty-colored quest levels, optional auto-accept/turn-in and related helpers
+  - Social & group: default role, whisper-keyword invites, friend/guild auto-accept, stranger invite/duel blocking, battleground auto-release
+  - Interface & combat: hide Blizzard party/raid frames, class-colored name backgrounds, durability readout, auto-stand/dismount, easy destroy, error-text hiding, mount/train emote muting
+- **Minimap / compartment access** — Left-click opens settings; right-click toggles frame unlock
 
-## Slash Commands & Controls
+## Slash Commands
 
-| Action | Command / Input |
+Primary command: `/xius` (aliases: `/xiuscore`, `/xc`)
+
+| Command | Action |
 | :--- | :--- |
-| Open / Toggle Settings Window | `/xius` or `Left-Click` Minimap Icon |
-| Toggle Frame Movers | `/xius unlock` or `Right-Click` Minimap Icon |
-| Lock All Frames | `/xius lock` |
-| Move Minimap Icon | `Drag` Minimap Icon |
-| Print Account Gold Breakdown | `/xius gold` |
-| Open Any Module Page Directly | `/xius <module>` *(e.g. `qol`, `tooltip`, `usage`, `gear`, `threat`, `xxp`, `xmark`, `xdead`, `xkill`, `xspell`, `xlayer`, `xgfx`, `xbug`)* |
+| `/xius` | Open or toggle the settings window |
+| `/xius unlock` | Unlock registered Xius frames for dragging |
+| `/xius lock` | Lock all frames |
+| `/xius gold` | Print the account gold breakdown |
+| `/xius <module>` | Jump straight to a module page (examples: `qol`, `tooltip`, `usage`, `class`, `gear`, `threat`, `xxp`, `xmark`, `xdead`, `xkill`, `xspell`, `xgfx`, `xbug`) |
 
----
+Left-click the minimap icon to open settings. Right-click to unlock frames. Drag the icon to reposition it.
 
-## The Xius AddOn Suite
+## Dependencies
 
-Install only the modules you want—every addon integrates seamlessly into **Xius Core**:
+Standalone foundation addon. No other Xius modules are required.
 
-| AddOn | Command | Description | Links |
-| :--- | :--- | :--- | :--- |
-| **Xius Core** | `/xius` | Central settings hub, global frame mover, profiles & QoL toolkit | [CurseForge](https://www.curseforge.com/wow/addons/xius-core) \| [GitHub](https://github.com/XiusTV/XiusCore) |
-| **Xius Gear Set** | `/xgear` | Equipment sets, slot flyouts, mount/zone/spec auto-swaps & trinket queue | [CurseForge](https://www.curseforge.com/wow/addons/xius-gear-set/) \| [GitHub](https://github.com/XiusTV/XiusGearSet) |
-| **Xius It's Dead** | `/xdead` | Active DoT lethal-threshold prediction, bar overlays & portrait kill markers | [CurseForge](https://www.curseforge.com/wow/addons/xius-its-dead/) \| [GitHub](https://github.com/XiusTV/XiusItsDead) |
-| **Xius Kill Streak** | `/xkill` | Ten-tier escalating kill streak announcer, banner & audio callouts | [CurseForge](https://www.curseforge.com/wow/addons/xius-kill-streak) \| [GitHub](https://github.com/XiusTV/XiusKillStreak) |
-| **Xius Layer Swap** | `/xlayer` | Zone layer detection, layer-hop requests & automated swap hosting | [CurseForge](https://www.curseforge.com/wow/addons/xius-layer-swap/) \| [GitHub](https://github.com/XiusTV/XiusLayerSwap) |
-| **Xius Marks Bar** | `/xmark` | Compact raid target marker bar, pull timers, checks & radial wheels | [CurseForge](https://www.curseforge.com/wow/addons/xius-marks-bar) \| [GitHub](https://github.com/XiusTV/XiusMarksBar) |
-| **Xius Max Graphics** | `/xgfx` | Granular graphics presets, screen tints & gather/loot sparkles | [CurseForge](https://www.curseforge.com/wow/addons/xius-max-graphics) \| [GitHub](https://github.com/XiusTV/XiusMaxGFX) |
-| **Xius Spell Ranks** | `/xspell` | Outdated action-bar spell rank scanner & one-click upgrade review | [CurseForge](https://www.curseforge.com/wow/addons/xius-spell-upgrade) \| [GitHub](https://github.com/XiusTV/XiusSpellUpgrade) |
-| **Xius Threat Meter** | `/xthreat` | Live combat threat meter, aggro alerts & out-of-combat ability estimator | [CurseForge](https://www.curseforge.com/wow/addons/xius-threat-meter) \| [GitHub](https://github.com/XiusTV/XiusThreatMeter) |
-| **Xius XP/Rep Tracker** | `/xxp` | HUD XP/reputation card, quest-log predictions & session telemetry | [CurseForge](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker) \| [GitHub](https://github.com/XiusTV/XiusXPTracker) |
-| **Xius Debug** | `/xbug` | Clean Lua error, secret-value & combat-taint capture viewer | [CurseForge](https://www.curseforge.com/wow/addons/xius-debug) \| [GitHub](https://github.com/XiusTV/XiusDebug) |
+Optional companion modules (install only what you need):
 
----
+| Addon | Command | Focus |
+| :--- | :--- | :--- |
+| [Xius Debug](https://github.com/XiusTV/XiusDebug) | `/xbug` | Lua error / taint viewer |
+| [Xius Gear Set](https://github.com/XiusTV/XiusGearSet) | `/xgear` | Gear sets, flyouts, automation |
+| [Xius It's Dead](https://github.com/XiusTV/XiusItsDead) | `/xdead` | DoT kill prediction overlays |
+| [Xius Kill Streak](https://github.com/XiusTV/XiusKillStreak) | `/xkill` | Kill streak announcer |
+| [Xius Marks Bar](https://github.com/XiusTV/XiusMarksBar) | `/xmarks` | Raid marks and pull timers |
+| [Xius Max Graphics](https://github.com/XiusTV/XiusMaxGFX) | `/xgfx` | Graphics presets and sparkles |
+| [Xius Spell Upgrade](https://github.com/XiusTV/XiusSpellUpgrade) | `/xspell` | Action-bar spell rank upgrades |
+| [Xius Threat Meter](https://github.com/XiusTV/XiusThreatMeter) | `/xthreat` | Group threat meter |
+| [Xius XP/Rep Tracker](https://github.com/XiusTV/XiusXPTracker) | `/xxp` | XP, reputation, and session HUD |
 
-## Author & Links
+## Compatibility
 
-* **Author:** Xius
-* **GitHub:** [github.com/XiusTV](https://github.com/XiusTV)
-* **Twitch:** [twitch.tv/xiustv](https://www.twitch.tv/xiustv)
+Built for **WoW Forever**.
 
-*Built with AI-assisted development workflows.*
+## Author
+
+**Xius** ([Twitch](https://www.twitch.tv/xiustv) | [GitHub](https://github.com/XiusTV))
