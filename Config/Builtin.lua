@@ -207,6 +207,11 @@ Lib:RegisterModule({
                 end
                 SetQoL("inviteWords", value)
             end)
+            api:AddCheckbox("Keyword invite: friends and guild only", function()
+                return Flag("whisperInviteFriendsGuild", false)
+            end, function(value)
+                SetQoL("whisperInviteFriendsGuild", value)
+            end, "When whisper keyword auto-invite is on, only friends (including Battle.net) and guild members are invited. Strangers who whisper a keyword are ignored.")
             api:AddCheckbox("Auto-accept friend and guild invites", function()
                 return Flag("friendInvite", false)
             end, function(value)
@@ -356,6 +361,78 @@ local function SetTooltip(key, value)
     end
 end
 
+local DM = XiusUI.modules and XiusUI.modules.DruidMana
+
+local function DruidManaDB()
+    if DM and DM.GetDB then
+        return DM:GetDB()
+    end
+    local core = XiusUI.CoreDB and XiusUI:CoreDB() or {}
+    if type(core.druidMana) ~= "table" then
+        core.druidMana = {}
+    end
+    return core.druidMana
+end
+
+local function SetDruidMana(key, value)
+    local db = DruidManaDB()
+    db[key] = value
+    if DM and DM.Apply then
+        DM:Apply()
+    end
+end
+
+Lib:RegisterModule({
+    id = "ClassQoL",
+    title = "Class QoL",
+    menuTitle = "Class QoL",
+    group = "Utilities & System",
+    order = 47,
+    builtin = true,
+    hidePageTitle = true,
+    getDB = function()
+        return DruidManaDB()
+    end,
+    onResetDefaults = function()
+        if DM and DM.ResetDefaults then
+            DM:ResetDefaults()
+        end
+    end,
+    buildContent = function(_, api)
+        local db = DruidManaDB()
+        local function Flag(key, fallback)
+            if db[key] == nil then
+                return fallback and true or false
+            end
+            return db[key] and true or false
+        end
+
+        api:AddSection("Druid")
+        api:AddCheckbox("Enable Druid mana bar", function()
+            return Flag("enabled", false)
+        end, function(value)
+            SetDruidMana("enabled", value)
+        end, "Mana bar under the player frame in cat, bear, or boomkin. Disable MiniDruidMana if both are installed.")
+        api:AddCheckbox("Always show text", function()
+            return Flag("alwaysShowText", false)
+        end, function(value)
+            SetDruidMana("alwaysShowText", value)
+        end, "Keep mana text visible when Status Text is None; otherwise follows that setting (mouseover still shows it).")
+
+        local showFsr = true
+        if DM and DM.HasFiveSecondRule then
+            showFsr = DM:HasFiveSecondRule()
+        end
+        if showFsr then
+            api:AddCheckbox("Show five second rule", function()
+                return Flag("fiveSecondRule", true)
+            end, function(value)
+                SetDruidMana("fiveSecondRule", value)
+            end, "Marker sweeps the mana bar for 5 seconds after a mana-cost spell.")
+        end
+    end,
+})
+
 Lib:RegisterModule({
     id = "Tooltip",
     title = "Tooltip",
@@ -363,6 +440,7 @@ Lib:RegisterModule({
     group = "Utilities & System",
     order = 46,
     builtin = true,
+    hidePageTitle = true,
     getDB = function()
         return TooltipDB()
     end,
@@ -380,18 +458,17 @@ Lib:RegisterModule({
             return db[key] and true or false
         end
 
-        api:AddSection("Unit Tooltips")
-        api:AddNote("Displays player guild information on line 2 of unit tooltips via the TooltipDataProcessor API.")
+        api:AddSection("Guild")
         api:AddCheckbox("Show Player Guild in Tooltip", function()
             return Flag("showPlayerGuild", true)
         end, function(value)
             SetTooltip("showPlayerGuild", value)
-        end, "Inserts <Guild Name> immediately below the player's name on line 2 of the unit tooltip, shifting level, race, class, and PvP lines down cleanly.")
+        end, "Shows <Guild Name> under the player name on unit tooltips.")
         api:AddCheckbox("Show Guild Rank", function()
             return Flag("showGuildRank", false)
         end, function(value)
             SetTooltip("showGuildRank", value)
-        end, "Shows the player's guild rank alongside their guild name in the unit tooltip.")
+        end, "Adds the player's guild rank next to their guild name.")
 
         api:AddSection("Guild Colors")
         api:AddColorPicker("Your guild color", function()
@@ -399,20 +476,20 @@ Lib:RegisterModule({
             return (c and c.r) or 0.25, (c and c.g) or 0.90, (c and c.b) or 0.55
         end, function(r, g, b)
             SetTooltip("ownGuildColor", { r = r, g = g, b = b })
-        end, "Color used for members of your own guild.")
+        end, "Color for members of your guild.")
         api:AddColorPicker("Other guilds color", function()
             local c = db.otherGuildColor
             return (c and c.r) or 0.55, (c and c.g) or 0.80, (c and c.b) or 1.00
         end, function(r, g, b)
             SetTooltip("otherGuildColor", { r = r, g = g, b = b })
-        end, "Color used for players in other guilds.")
+        end, "Color for players in other guilds.")
 
         api:AddSection("Layout")
         api:AddCheckbox("Word-wrap long tooltip lines", function()
             return Flag("wordWrapLongLines", true)
         end, function(value)
             SetTooltip("wordWrapLongLines", value)
-        end, "Wraps long single-line tooltip text (quest objectives and descriptions) onto multiple lines instead of stretching the tooltip across the screen.")
+        end, "Wraps long tooltip lines instead of stretching the tip across the screen.")
         api:AddSlider("Max tooltip width", 260, 500, 10, function()
             local width = tonumber(db.maxTooltipWidth)
             if not width then
@@ -427,7 +504,7 @@ Lib:RegisterModule({
             return width
         end, function(value)
             SetTooltip("maxTooltipWidth", value)
-        end, "Maximum width in pixels for a single tooltip text line before it wraps. Default 340.")
+        end, "Max width in pixels before a tooltip line wraps. Default 340.")
     end,
 })
 
@@ -438,6 +515,7 @@ Lib:RegisterModule({
     group = "Core",
     order = 1,
     builtin = true,
+    hidePageTitle = true,
     getDB = function()
         return GeneralDB()
     end,
@@ -475,8 +553,7 @@ Lib:RegisterModule({
     end,
     buildContent = function(_, api)
         local general = GeneralDB()
-        api:AddSection("General")
-        api:AddNote("Minimap button: Left-Click opens this window, Right-Click toggles frame movers, and Drag moves the icon. Reset Window puts the window back in the middle of the screen at its original size.")
+        api:AddSection("Minimap & Window")
         api:AddCheckbox("Show Minimap Button", function()
             return general.showMinimap ~= false
         end, function(value)
@@ -484,12 +561,12 @@ Lib:RegisterModule({
             if XiusUI.RefreshMinimapButton then
                 XiusUI:RefreshMinimapButton()
             end
-        end, "Left-Click: Open Settings. Right-Click: Toggle Frame Movers. Drag: Move Minimap Icon.")
+        end, "Left-click opens settings. Right-click toggles movers. Drag moves the icon.")
         api:AddCheckbox("Shell chat notices", function()
             return general.chat ~= false
         end, function(value)
             general.chat = value and true or false
-        end, "Shows the short Xius Core load messages. Module messages keep their own switches.")
+        end, "Shows short Xius Core load messages.")
         api:AddButton("Reset Window", function()
             if Lib.ResetWindow then
                 Lib:ResetWindow()
@@ -505,7 +582,7 @@ Lib:RegisterModule({
             else
                 general.moverGrid = value and true or false
             end
-        end, "Displays a subtle alignment grid and center crosshair while Unlock Frames is active.")
+        end, "Shows an alignment grid and center crosshair while frames are unlocked.")
         api:AddCheckbox("Snap dragged frames (6px)", function()
             return general.moverSnap ~= false
         end, function(value)
@@ -514,7 +591,7 @@ Lib:RegisterModule({
             else
                 general.moverSnap = value and true or false
             end
-        end, "Snaps dragged Xius frames within 6 pixels of the screen center or adjacent Xius frame edges, with gold guide lines.")
+        end, "Snaps dragged frames to screen center or nearby Xius frames within 6px.")
 
         local gold = XiusUI.modules and XiusUI.modules.AccountGold
         if gold and gold.GetDB then
@@ -522,7 +599,6 @@ Lib:RegisterModule({
                 return gold:GetDB()
             end
             api:AddSection("Account Gold")
-            api:AddNote("The bag still shows only this character's gold. Hover the coins to see every saved character on the account, richest first, or Shift+Right-Click the coins to remove old/renamed characters. On Forever, full First Last names are stored so two characters named Xius stay separate. Type /xius gold to print the raw saved list.")
             api:AddCheckbox("Enable Account Gold Tracking", function()
                 return GoldDB().enabled ~= false
             end, function(value)
@@ -530,17 +606,17 @@ Lib:RegisterModule({
                 if gold.SyncEvents then
                     gold:SyncEvents()
                 end
-            end, "When on, records each character's gold and shows the account breakdown on bag-coin hover. When off, stops recording and leaves Blizzard's default money tooltip alone.")
+            end, "Records each character's gold and shows the account list on bag-coin hover. /xius gold prints the raw list.")
             api:AddCheckbox("Show Character Last Names", function()
                 return GoldDB().showLastNames ~= false
             end, function(value)
                 GoldDB().showLastNames = value and true or false
-            end, "When on, the tooltip shows First Last on Forever. When off, it shows the first name only.")
+            end, "Shows First Last on Forever instead of first name only.")
             api:AddCheckbox("Hide characters with 0 copper", function()
                 return GoldDB().hideZero and true or false
             end, function(value)
                 GoldDB().hideZero = value and true or false
-            end, "Leaves out characters who have no gold saved.")
+            end, "Hides characters with no saved gold.")
             api:AddButtonGroup({
                 {
                     text = "Manage Characters...",
@@ -571,6 +647,7 @@ Lib:RegisterModule({
     menuTitle = "Layer Swap",
     group = "Utilities & System",
     order = 80,
+    hidePageTitle = true,
     isInstalled = function()
         return _G.XiusLayerSwap ~= nil or (XiusUI.ModuleInstalled and XiusUI:ModuleInstalled("LayerSwap"))
     end,

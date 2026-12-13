@@ -36,8 +36,8 @@ function UI:ApplyLibraryPolicy()
     end
 end
 
-local PROFILE_KEYS = { "general", "quest", "qol", "tooltip", "threat", "xprep", "graphics", "marks", "killstreak", "itsdead" }
-local CORE_PROFILE_KEYS = { general = true, qol = true, tooltip = true }
+local PROFILE_KEYS = { "general", "quest", "qol", "tooltip", "druidMana", "threat", "xprep", "graphics", "marks", "killstreak", "itsdead" }
+local CORE_PROFILE_KEYS = { general = true, qol = true, tooltip = true, druidMana = true }
 
 local function CopyValue(value, seen)
     if type(value) ~= "table" then
@@ -169,6 +169,10 @@ function XiusUI:ApplyProfileModules()
     local tooltip = modules.Tooltip
     if tooltip and tooltip.Apply then
         pcall(tooltip.Apply, tooltip)
+    end
+    local druidMana = modules.DruidMana
+    if druidMana and druidMana.Apply then
+        pcall(druidMana.Apply, druidMana)
     end
     local chatHistory = modules.ChatHistory
     if chatHistory and chatHistory.Apply then
@@ -537,6 +541,11 @@ local SLASH_PAGES = {
     xls = "LayerSwap",
     tooltip = "Tooltip",
     tooltips = "Tooltip",
+    class = "ClassQoL",
+    classqol = "ClassQoL",
+    druid = "ClassQoL",
+    druidmana = "ClassQoL",
+    mana = "ClassQoL",
     tip = "Tooltip",
     usage = "Usage",
     -- Standard Xius slash names also work as /xius <name>.
@@ -594,7 +603,7 @@ SlashCmdList.XIUSUI = function(message)
     elseif SLASH_PAGES[text] then
         Lib:Open(SLASH_PAGES[text])
     elseif text == "help" then
-        XiusUI:Print("Commands: /xius, /xius unlock, /xius lock, /xius gold, /xius threat, /xius xp, /xius marks, /xius itsdead, /xius dead, /xius gearset, /xius gear, /xius debug, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer, /xius tooltip, /xius usage, /xusage.")
+        XiusUI:Print("Commands: /xius, /xius unlock, /xius lock, /xius gold, /xius threat, /xius xp, /xius marks, /xius itsdead, /xius dead, /xius gearset, /xius gear, /xius debug, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer, /xius tooltip, /xius class, /xius usage, /xusage.")
     else
         Lib:Open()
     end

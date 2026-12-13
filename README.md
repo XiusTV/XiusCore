@@ -13,12 +13,13 @@ All modular **Xius** addons plug directly into **Xius Core**'s centralized setti
 * **Profile Management:** Instant switching between **Global** (account-wide) and **Per-Character** profiles across the suite.
 * **Account-Wide Gold Tracking:** Hover the bag coin display (or run `/xius gold`) to see class-colored gold totals across every character and realm, sorted richest first, with an account total.
 * **Enhanced Player Tooltips:** Displays `<Guild Name>` and optional guild rank on player tooltips with custom colors for your guild and other guilds, including throttled background lookups for out-of-range group members.
+* **Class QoL:** Class-specific tools in one place (`/xius class`). Starts with a MiniDruidMana-style Druid mana bar (forms + five-second rule); more class sections can be added over time.
 * **Persistent Chat History:** Saves up to 200 lines per chat window (excluding the Combat Log) across reloads and relogs with clickable item, spell, and trade links preserved.
 * **Built-In Addon Usage Profiler:** Live, on-demand memory and CPU table (with search, Xius-suite filter, sorting, garbage collection, and optional Top 15 Game Menu tooltip) that uses zero resources when closed.
 * **Opt-In Quality of Life Toolkit:**
   * **Loot & Vendors:** Faster auto-loot (hold `Shift` to bypass), automatic gray-item selling, and automatic repair (personal gold or guild bank first).
   * **Training & Quests:** One-click **Train All** button on class and profession trainers, quest log collapse arrow on the World Map seam, difficulty-colored quest levels, and optional auto-accept/turn-in quests, summons, non-combat resurrections, and cinematic skip confirmations.
-  * **Social & Group:** Per-character persistent default group role (Tank / Healer / Damage), whisper-keyword auto-invite (with automatic raid conversion above 5 players), friend/guild auto-accept, stranger duel/pet-duel/guild-invite blocking, and battleground auto-release.
+  * **Social & Group:** Per-character persistent default group role (Tank / Healer / Damage), whisper-keyword auto-invite (optional friends/guild-only filter, automatic raid conversion above 5 players), friend/guild auto-accept, stranger duel/pet-duel/guild-invite blocking, and battleground auto-release.
   * **Interface & Combat:** Hide default Blizzard Party & Raid frames (leaving Player, Target, and Focus frames untouched), class-colored unit frame name backgrounds, character-sheet durability readout with repair-cost tooltip, auto-stand/dismount, easy item destroy (`DELETE` auto-fill), red error text hiding, and mount/train emote muting.
 * **Combat-Safe & Secret-Value Guarded:** Built with combat-lockdown deferral queues and secret-value protection so UI operations never cause errors or action blocks in combat.
 

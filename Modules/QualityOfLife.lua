@@ -172,6 +172,7 @@ Data.defaults = {
     skipCinemaConfirm = false,
     whisperInvite = false,
     inviteWords = "inv,invite,stax",
+    whisperInviteFriendsGuild = false,
     friendInvite = false,
     blockDuels = false,
     blockPetDuels = false,
@@ -411,6 +412,42 @@ function H.RefreshKnownPeople()
             local okI, member = pcall(GetGuildRosterInfo, i)
             if okI then
                 H.RememberPerson(member)
+            end
+        end
+    end
+    -- Battle.net friends (character names + account names for BN whispers).
+    if C_BattleNet and C_BattleNet.GetNumFriends and C_BattleNet.GetFriendAccountInfo then
+        local okN, count = pcall(C_BattleNet.GetNumFriends)
+        count = okN and tonumber(count) or 0
+        for i = 1, count do
+            local okI, account = pcall(C_BattleNet.GetFriendAccountInfo, i)
+            if okI and type(account) == "table" then
+                if account.accountName then
+                    H.RememberPerson(account.accountName)
+                end
+                local game = account.gameAccountInfo
+                if type(game) == "table" and game.characterName then
+                    H.RememberPerson(game.characterName)
+                end
+            end
+        end
+    elseif BNGetNumFriends and BNGetFriendInfo then
+        local okN, count = pcall(BNGetNumFriends)
+        count = okN and tonumber(count) or 0
+        for i = 1, count do
+            local okI, _, accountName = pcall(BNGetFriendInfo, i)
+            if okI then
+                H.RememberPerson(accountName)
+            end
+            if BNGetNumFriendGameAccounts and BNGetFriendGameAccountInfo then
+                local okG, games = pcall(BNGetNumFriendGameAccounts, i)
+                games = okG and tonumber(games) or 0
+                for g = 1, games do
+                    local okC, _, characterName = pcall(BNGetFriendGameAccountInfo, i, g)
+                    if okC then
+                        H.RememberPerson(characterName)
+                    end
+                end
             end
         end
     end
@@ -711,6 +748,9 @@ function H.TryWhisperInvite(message, sender)
     end
     sender = H.PlainString(sender)
     if not sender or not H.WhisperMatches(message) then
+        return
+    end
+    if H.On("whisperInviteFriendsGuild") and not H.IsFriendOrGuild(sender) then
         return
     end
     pcall(invite, sender)

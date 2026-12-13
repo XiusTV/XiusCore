@@ -297,6 +297,15 @@ Lib.catalog = {
         builtin = true,
         description = "Shows a player's guild under their name on the unit tooltip.",
     },
+    ClassQoL = {
+        id = "ClassQoL",
+        menuTitle = "Class QoL",
+        title = "Class QoL",
+        group = "Utilities & System",
+        order = 47,
+        builtin = true,
+        description = "Class-specific quality-of-life tools.",
+    },
     SpellUpgrade = {
         id = "SpellUpgrade",
         menuTitle = "Spell Upgrade",
@@ -349,7 +358,7 @@ Lib.catalog = {
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Profiles" } },
     { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead" } },
-    { title = "Utilities & System", ids = { "QoL", "Tooltip", "Graphics", "Debug", "Usage", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
+    { title = "Utilities & System", ids = { "QoL", "Tooltip", "ClassQoL", "Graphics", "Debug", "Usage", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
     { title = "Info", ids = { "About" } },
 }
 
@@ -448,6 +457,8 @@ local TITLE_BY_ID = {
     QoL = "Quality of Life",
     KillStreak = "Kill Streak",
     Tooltip = "Tooltip",
+    ClassQoL = "Class QoL",
+    DruidMana = "Class QoL",
     SpellUpgrade = "Spell Upgrade",
     SpellRanks = "Spell Upgrade",
     LayerSwap = "Layer Swap",
@@ -541,6 +552,9 @@ function Lib:RegisterModule(spec)
     end
     if spec.id == "SpellRanks" then
         spec.id = "SpellUpgrade"
+    end
+    if spec.id == "DruidMana" then
+        spec.id = "ClassQoL"
     end
     local entry = self:CatalogEntry(spec.id)
     local existing = self.modules[spec.id]
@@ -1430,11 +1444,14 @@ local function WidgetAPI(parent)
         function row:Refresh()
             fs:SetText(getter() or "")
         end
-        local height = 36
-        if string.len(shown) > 160 then
-            height = 72
-        elseif string.len(shown) > 90 then
-            height = 52
+        local height = 22
+        local len = string.len(shown)
+        if len > 160 then
+            height = 48
+        elseif len > 90 then
+            height = 34
+        elseif len > 40 then
+            height = 26
         end
         return Track(row, height, shown)
     end
@@ -2284,6 +2301,7 @@ Lib.SEARCH_KEYWORDS = {
     LayerSwap = "layer swap host phase cluster",
     Debug = "debug lua error taint bug",
     Tooltip = "tooltip guild rank color",
+    ClassQoL = "class qol druid mana bar form cat bear boomkin five second rule fsr shapeshift hunter mage paladin priest rogue shaman warlock warrior",
 }
 
 function Lib:EnsurePageBuilt(pageId)
@@ -3562,6 +3580,9 @@ function Lib:ShowPage(pageId, subTab)
     if pageId == "SpellRanks" then
         pageId = "SpellUpgrade"
     end
+    if pageId == "DruidMana" then
+        pageId = "ClassQoL"
+    end
     if not pageId or not (self:CatalogEntry(pageId) or self:IsModuleActive(pageId)) then
         pageId = "General"
     end
@@ -3594,8 +3615,9 @@ function Lib:ShowPage(pageId, subTab)
     end
     local title = (spec and (spec.menuTitle or spec.title)) or (entry and (entry.menuTitle or entry.title)) or ""
     local usedSubTabs = self:UpdateSubTabs(spec, active)
+    local hidePageTitle = usedSubTabs or (spec and spec.hidePageTitle)
     if self.pageTitle then
-        if usedSubTabs or (spec and spec.hidePageTitle) then
+        if hidePageTitle then
             self.pageTitle:SetText("")
             self.pageTitle:Hide()
         else
@@ -3608,6 +3630,10 @@ function Lib:ShowPage(pageId, subTab)
             self.pageTitle:SetText(title)
             self.pageTitle:Show()
         end
+    end
+    -- Sub-tab pages already reposition the scroll; title-less pages pull content up.
+    if not usedSubTabs then
+        self:PlaceScroll(hidePageTitle and 8 or 46)
     end
     if self.activeHost then
         self.activeHost:Hide()
