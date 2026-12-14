@@ -15,7 +15,6 @@ Install Core first, then enable only the companion modules you want. Every modul
 - **Profile management** — Switch between account-wide and per-character profiles across the suite
 - **Shared services** — Lazy combat-safe helpers other Xius addons use (inventory/spec caches, tooltip bus, combat gate, secret-value guards, zone/roster buses, and more)
 - **Account gold tracker** — Hover the bag coin display (or run `/xius gold`) for class-colored gold totals across characters and realms
-- **Player tooltip extras** — Guild name and optional guild rank colors on player tooltips
 - **Class QoL** — Class tools under `/xius class`, starting with a Druid mana bar (forms + five-second rule)
 - **Persistent chat history** — Keeps recent chat lines across reloads/relogs (Combat Log excluded), with clickable links preserved
 - **Addon usage profiler** — On-demand memory/CPU table with search, suite filter, sorting, and garbage collection (idle when closed)
@@ -56,11 +55,25 @@ Optional companion modules (install only what you need):
 | [Xius Max Graphics](https://github.com/XiusTV/XiusMaxGFX) | `/xgfx` | Graphics presets and sparkles |
 | [Xius Spell Upgrade](https://github.com/XiusTV/XiusSpellUpgrade) | `/xspell` | Action-bar spell rank upgrades |
 | [Xius Threat Meter](https://github.com/XiusTV/XiusThreatMeter) | `/xthreat` | Group threat meter |
+| [Xius Tooltip](https://www.curseforge.com/wow/addons/xius-tooltip) | `/xtt` | Unit & item tooltips, GearScore, talents, and bars |
 | [Xius XP/Rep Tracker](https://github.com/XiusTV/XiusXPTracker) | `/xxp` | XP, reputation, and session HUD |
 
 ## Compatibility
 
 Built for **WoW Forever**.
+
+## More from Xius
+
+- **[Xius Tooltip](https://www.curseforge.com/wow/addons/xius-tooltip):** Classic unit and item tooltips with GearScore, class borders, and docked bars.
+- **[Xius Threat Meter](https://www.curseforge.com/wow/addons/xius-threat-meter):** Lightweight aggro tracking.
+- **[Xius XP & Rep Tracker](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker):** Session progress monitoring.
+- **[Xius Marks Bar](https://www.curseforge.com/wow/addons/xius-marks-bar):** Compact raid marking.
+- **[Xius Max Graphics](https://www.curseforge.com/wow/addons/xius-max-graphics):** Engine optimization tool.
+- **[Xius Kill Streak](https://www.curseforge.com/wow/addons/xius-kill-streak):** Combat performance announcements.
+- **[Xius It's Dead](https://www.curseforge.com/wow/addons/xius-its-dead):** DoT lethality and TTK tracker.
+- **[Xius Gear Set](https://www.curseforge.com/wow/addons/xius-gear-set):** Quick equipment set manager.
+- **[Xius Spell Upgrade](https://www.curseforge.com/wow/addons/xius-spell-upgrade):** Action bar spell rank upgrade alerts.
+- **[Xius Debug](https://www.curseforge.com/wow/addons/xius-debug):** Developer diagnostic utility.
 
 ## Author
 
