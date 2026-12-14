@@ -68,7 +68,17 @@ XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
         XiusUI:Migrate()
         return
     end
-    if name == "XiusCore" and not (XiusUI.SuiteEnabled and XiusUI:SuiteEnabled()) then
-        XiusUI:Migrate()
+    if name == "XiusCore" then
+        if not (XiusUI.SuiteEnabled and XiusUI:SuiteEnabled()) then
+            XiusUI:Migrate()
+        end
+        if XiusCore and XiusCore.InstallTooltipAnchorGuard then
+            pcall(XiusCore.InstallTooltipAnchorGuard, XiusCore)
+        end
     end
 end)
+
+-- Install as soon as Services has defined the guard (file load order).
+if XiusCore and XiusCore.InstallTooltipAnchorGuard then
+    pcall(XiusCore.InstallTooltipAnchorGuard, XiusCore)
+end

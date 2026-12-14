@@ -291,11 +291,11 @@ Lib.catalog = {
     Tooltip = {
         id = "Tooltip",
         menuTitle = "Tooltip",
-        title = "Tooltip",
+        title = "Xius Tooltip",
         group = "Utilities & System",
         order = 46,
-        builtin = true,
-        description = "Shows a player's guild under their name on the unit tooltip.",
+        description = "Unit and item tooltips with GearScore, average iLvl, talents, guild ranks, classic dark styling, class/quality borders, and docked bars. Type /xtt.",
+        addon = "XiusTooltip",
     },
     ClassQoL = {
         id = "ClassQoL",
@@ -2300,7 +2300,7 @@ Lib.SEARCH_KEYWORDS = {
     KillStreak = "kill streak banner sound pvp",
     LayerSwap = "layer swap host phase cluster",
     Debug = "debug lua error taint bug",
-    Tooltip = "tooltip guild rank color",
+    Tooltip = "tooltip gearscore ilvl talents guild rank border bars health power cursor",
     ClassQoL = "class qol druid mana bar form cat bear boomkin five second rule fsr shapeshift hunter mage paladin priest rogue shaman warlock warrior",
 }
 

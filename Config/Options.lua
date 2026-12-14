@@ -36,8 +36,8 @@ function UI:ApplyLibraryPolicy()
     end
 end
 
-local PROFILE_KEYS = { "general", "quest", "qol", "tooltip", "druidMana", "threat", "xprep", "graphics", "marks", "killstreak", "itsdead" }
-local CORE_PROFILE_KEYS = { general = true, qol = true, tooltip = true, druidMana = true }
+local PROFILE_KEYS = { "general", "quest", "qol", "druidMana", "threat", "xprep", "graphics", "marks", "killstreak", "itsdead" }
+local CORE_PROFILE_KEYS = { general = true, qol = true, druidMana = true }
 
 local function CopyValue(value, seen)
     if type(value) ~= "table" then
@@ -167,7 +167,9 @@ function XiusUI:ApplyProfileModules()
         pcall(afk.Apply, afk)
     end
     local tooltip = modules.Tooltip
-    if tooltip and tooltip.Apply then
+    if tooltip and tooltip.ApplySettings then
+        pcall(tooltip.ApplySettings, tooltip)
+    elseif tooltip and tooltip.Apply then
         pcall(tooltip.Apply, tooltip)
     end
     local druidMana = modules.DruidMana
@@ -559,6 +561,8 @@ local SLASH_PAGES = {
     xkill = "KillStreak",
     xspell = "SpellUpgrade",
     xlayer = "LayerSwap",
+    xtt = "Tooltip",
+    xtooltip = "Tooltip",
 }
 
 SLASH_XIUSUI1 = "/xius"

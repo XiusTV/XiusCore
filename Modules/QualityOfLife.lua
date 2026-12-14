@@ -190,7 +190,6 @@ Data.defaults = {
     saveChatHistory = true,
     chatCopyButton = true,
     chatHistoryArrows = true,
-    questLinkCopy = true,
     fasterLoot = false,
     autoSellJunk = false,
     autoRepair = false,
@@ -3165,140 +3164,6 @@ function H.SyncChatTools()
     H.SyncChatHistoryBoxes()
 end
 
---------------------------------------------------------------------------------
--- Quest link helper: Shift-click inserts into an open chat box. Plain click does
--- nothing in XiusCore so Blizzard's quest ItemRefTooltip can show untainted.
--- Never call CopyToClipboard / ChatFrame_OpenChat from SetItemRef (protected).
---------------------------------------------------------------------------------
-
-function H.StripQuestLinkName(text)
-    text = H.SafeLine(text)
-    if not text then
-        return nil
-    end
-    text = gsub(text, "|c%x%x%x%x%x%x%x%x", "")
-    text = gsub(text, "|r", "")
-    text = gsub(text, "|H[^|]*|h", "")
-    text = gsub(text, "|h", "")
-    text = gsub(text, "^%s*%[", "")
-    text = gsub(text, "%]%s*$", "")
-    text = match(text, "^%s*(.-)%s*$") or text
-    if text == "" then
-        return nil
-    end
-    return text
-end
-
-function H.ParseQuestRef(link, text)
-    link = H.SafeLine(link)
-    if not link then
-        return nil
-    end
-    local questID = match(link, "quest:(%d+)")
-    questID = questID and tonumber(questID) or nil
-    if not questID then
-        return nil
-    end
-    local plainText = H.SafeLine(text)
-    local questName = H.StripQuestLinkName(plainText) or ("Quest " .. questID)
-    local chatLink = plainText
-    if not chatLink or not find(chatLink, "|Hquest:", 1, true) then
-        if find(link, "|Hquest:", 1, true) then
-            chatLink = link
-        else
-            local payload = match(link, "(|?H?quest:%d+[^|%s]*)")
-            if payload then
-                payload = gsub(payload, "^|H", "")
-                payload = gsub(payload, "^H", "")
-                chatLink = format("|cffffff00|H%s|h[%s]|h|r", payload, questName)
-            else
-                chatLink = format("|cffffff00|Hquest:%d|h[%s]|h|r", questID, questName)
-            end
-        end
-    end
-    return questID, questName, chatLink
-end
-
-function H.ActiveChatEdit()
-    local edit
-    if ChatEdit_GetActiveWindow then
-        local ok, box = pcall(ChatEdit_GetActiveWindow)
-        if ok then
-            edit = box
-        end
-    end
-    if type(edit) ~= "table" or not edit.GetText then
-        return nil
-    end
-    return edit
-end
-
-function H.TryInsertQuestLink(chatLink)
-    chatLink = H.SafeLine(chatLink)
-    if not chatLink then
-        return false
-    end
-    local edit = H.ActiveChatEdit()
-    if not edit then
-        return false
-    end
-    local current = H.ChatBoxText(edit) or ""
-    if find(current, chatLink, 1, true) then
-        return true
-    end
-    local questKey = match(chatLink, "quest:%d+")
-    if questKey and find(current, questKey, 1, true) then
-        return true
-    end
-    if edit.InsertLink then
-        local ok = pcall(edit.InsertLink, edit, chatLink)
-        if ok then
-            return true
-        end
-    end
-    if ChatEdit_InsertLink then
-        local ok = pcall(ChatEdit_InsertLink, chatLink)
-        if ok then
-            return true
-        end
-    end
-    pcall(edit.SetText, edit, current .. chatLink)
-    return true
-end
-
--- Forever blocks addon clipboard writes (CopyToClipboard → ADDON_ACTION_FORBIDDEN /
--- UNKNOWN). Never call it, and never ChatFrame_OpenChat from SetItemRef — that also
--- taints the quest ItemRefTooltip path. Plain click = Blizzard tip only.
-function H.OnSetItemRef(link, text, button)
-    if not H.On("questLinkCopy") then
-        return
-    end
-    -- SafeLine / ParseQuestRef reject secret or unreadable link and text values.
-    if not link or not H.SafeLine(link) then
-        return
-    end
-    local questID, questName, chatLink = H.ParseQuestRef(link, text)
-    if not questID then
-        return
-    end
-    local btn = H.PlainString(button)
-    local isLeft = (not btn) or btn == "LeftButton" or btn == "LeftButtonUp"
-    if not isLeft then
-        return
-    end
-    local shift = IsShiftKeyDown and IsShiftKeyDown()
-    local ctrl = IsControlKeyDown and IsControlKeyDown()
-    -- Shift-click only: insert into an already-active chat edit. No popup, no clipboard.
-    if shift and not ctrl and H.ActiveChatEdit() then
-        H.TryInsertQuestLink(chatLink)
-    end
-    local old = _G.XiusCoreQuestLinkCopyFrame
-    if old and old.Hide then
-        old:Hide()
-    end
-    State.questCopy = nil
-end
-
 function H.InstallChatHooks()
     if State.chatHooksInstalled or type(hooksecurefunc) ~= "function" then
         return
@@ -3327,8 +3192,6 @@ function H.InstallChatHooks()
     hookUtil("ActivateChat", H.OnChatActivate)
     hookGlobal("ChatEdit_DeactivateChat", H.OnChatDeactivate)
     hookUtil("DeactivateChat", H.OnChatDeactivate)
-    -- Quest links: never assign SetItemRef; only hook after Blizzard.
-    hookGlobal("SetItemRef", H.OnSetItemRef)
 end
 
 function QOL:ApplyChatTools()

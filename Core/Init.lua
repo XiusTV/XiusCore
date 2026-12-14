@@ -524,9 +524,6 @@ function XiusUI:CoreDB()
     if XiusCoreDB.qol.chatHistoryArrows == nil then
         XiusCoreDB.qol.chatHistoryArrows = true
     end
-    if XiusCoreDB.qol.questLinkCopy == nil then
-        XiusCoreDB.qol.questLinkCopy = true
-    end
     if XiusCoreDB.qol.pvpAfkWarning == nil then
         XiusCoreDB.qol.pvpAfkWarning = true
     end
@@ -630,9 +627,6 @@ function XiusUI:Migrate()
     end
     if qol.chatHistoryArrows == nil then
         qol.chatHistoryArrows = true
-    end
-    if qol.questLinkCopy == nil then
-        qol.questLinkCopy = true
     end
     if qol.pvpAfkWarning == nil then
         qol.pvpAfkWarning = true

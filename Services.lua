@@ -2061,94 +2061,6 @@ function S.OnSpellTooltip(tooltip, data)
     S.DispatchTooltip(S.TipChannel("Spell"), tooltip, data)
 end
 
----------------------------------------------------------------------------
--- Compare-tooltip spacing — keep ShoppingTooltip1/2 clear of GameTooltip /
--- ItemRefTooltip after other addons add lines and change the tip width.
---
--- Must NOT re-anchor from ShoppingTooltip OnSizeChanged: ClearAllPoints/
--- SetPoint on those tips fires size/layout again and blinks the Equipped tip.
----------------------------------------------------------------------------
-
-S.COMPARE_GAP = 8
-
-function S.TipEdge(frame, method)
-    if type(frame) ~= "table" or type(frame[method]) ~= "function" then
-        return nil
-    end
-    local ok, value = pcall(frame[method], frame)
-    if not ok then
-        return nil
-    end
-    return S.Num(value)
-end
-
-function S.TipIsShown(frame)
-    if type(frame) ~= "table" or not frame.IsShown then
-        return false
-    end
-    local ok, shown = pcall(frame.IsShown, frame)
-    return ok and shown and true or false
-end
-
-function S.ResolveComparePrimary(preferred)
-    if preferred and S.TipIsShown(preferred) and not S.FrameHasSecrets(preferred) then
-        return preferred
-    end
-    local itemRef = _G.ItemRefTooltip
-    if itemRef and S.TipIsShown(itemRef) and not S.FrameHasSecrets(itemRef) then
-        return itemRef
-    end
-    local game = _G.GameTooltip
-    if game and S.TipIsShown(game) and not S.FrameHasSecrets(game) then
-        return game
-    end
-    local atlas = _G.AtlasLootTooltip
-    if atlas and S.TipIsShown(atlas) and not S.FrameHasSecrets(atlas) then
-        return atlas
-    end
-    return nil
-end
-
--- True when tip is already parked exactly where we want it (avoids thrash/blink).
-function S.TipHasComparePoint(tip, point, relativeTo, relativePoint, xOff, yOff)
-    if type(tip) ~= "table" or type(tip.GetPoint) ~= "function" then
-        return false
-    end
-    if type(tip.GetNumPoints) == "function" then
-        local okN, n = pcall(tip.GetNumPoints, tip)
-        if okN and S.Num(n) ~= 1 then
-            return false
-        end
-    end
-    local ok, p, rel, rp, x, y = pcall(tip.GetPoint, tip, 1)
-    if not ok or p ~= point or rel ~= relativeTo or rp ~= relativePoint then
-        return false
-    end
-    x, y = S.Num(x), S.Num(y)
-    if not x or not y then
-        return false
-    end
-    return abs(x - xOff) < 0.51 and abs(y - yOff) < 0.51
-end
-
--- Intentionally disabled on Forever: re-anchoring ShoppingTooltip while the
--- client refreshes Equipped compare content makes the Equipped tip blink.
-function S.SpaceCompareTooltips(_primary)
-    return
-end
-
-function S.ScheduleCompareSpace(_primary)
-    return
-end
-
-function S.HookCompareTip(_name)
-    return false
-end
-
-function S.InstallCompareSpaceHooks()
-    S.compareHooksInstalled = true
-end
-
 function S.SortTipChannel(channel)
     sort(channel.handlers, function(a, b)
         if a.priority ~= b.priority then
@@ -2239,13 +2151,11 @@ function S.MakeTooltipBus()
     elseif XiusCore.Print then
         XiusCore:Print("TooltipDataProcessor is not available.", true)
     end
-    S.InstallCompareSpaceHooks()
     return {
         Add = S.TipAdd,
         Remove = S.TipRemove,
         AddChannel = S.TipAddChannel,
         RemoveChannel = S.TipRemoveChannel,
-        SpaceCompare = S.SpaceCompareTooltips,
     }
 end
 
@@ -2531,6 +2441,37 @@ function S.SafeTooltipShow(tooltip)
     return ok and true or false
 end
 
+-- Blizzard GameTooltip_SetDefaultAnchor SetPoints to GameTooltipDefaultContainer
+-- without ClearAllPoints. Leftover addon SetPoints (XiusTooltip custom anchor,
+-- MarksBar, GearSet, Questie, etc.) then trip:
+--   Action[SetPoint] failed because[SetPoint would result in anchor family connection]
+-- Clear points first so Blizzard's container anchor can always succeed.
+function S.InstallTooltipAnchorGuard()
+    if S.tooltipAnchorGuarded then
+        return true
+    end
+    local original = _G.GameTooltip_SetDefaultAnchor
+    if type(original) ~= "function" then
+        return false
+    end
+    -- Already wrapped by us (or a compatible suite wrap).
+    if original.__xiusTooltipAnchorGuard then
+        S.tooltipAnchorGuarded = true
+        return true
+    end
+    local function guarded(tooltip, parent)
+        if type(tooltip) == "table" and type(tooltip.ClearAllPoints) == "function" then
+            pcall(tooltip.ClearAllPoints, tooltip)
+        end
+        return original(tooltip, parent)
+    end
+    guarded.__xiusTooltipAnchorGuard = true
+    _G.GameTooltip_SetDefaultAnchor = guarded
+    S.tooltipAnchorOriginal = original
+    S.tooltipAnchorGuarded = true
+    return true
+end
+
 function XiusCore:SafeDimension(value, fallback)
     return S.SafeDimension(value, fallback)
 end
@@ -2553,6 +2494,10 @@ end
 
 function XiusCore:SafeTooltipShow(tooltip)
     return S.SafeTooltipShow(tooltip)
+end
+
+function XiusCore:InstallTooltipAnchorGuard()
+    return S.InstallTooltipAnchorGuard()
 end
 
 ---------------------------------------------------------------------------
@@ -3393,19 +3338,3 @@ XiusCore:RegisterService("RosterBus", S.MakeRosterBus)
 XiusCore:RegisterService("SpellCache", S.MakeSpellCache)
 XiusCore:RegisterService("QuestCache", S.MakeQuestCache)
 XiusCore:RegisterService("AuraCache", S.MakeAuraCache)
-
--- Compare-tooltip spacing must run even before any module asks for TooltipBus.
-S.InstallCompareSpaceHooks()
-if C_Timer and C_Timer.After then
-    C_Timer.After(0, function()
-        -- Warm the bus so item post-calls also re-gap after AtlasLoot grows the tip.
-        if XiusCore.UseService then
-            XiusCore:UseService("TooltipBus")
-        end
-        S.InstallCompareSpaceHooks()
-    end)
-    -- AtlasLoot creates its tip after load; pick it up once the world is ready.
-    C_Timer.After(1, function()
-        S.InstallCompareSpaceHooks()
-    end)
-end

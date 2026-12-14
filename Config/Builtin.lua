@@ -323,11 +323,6 @@ Lib:RegisterModule({
             end, function(value)
                 SetQoL("chatHistoryArrows", value)
             end, "Lets Up and Down in the chat box scroll through the last 50 messages you sent this session, without holding Alt. Channel and whisper targets are restored with each message.")
-            api:AddCheckbox("Enable copyable quest links in chat", function()
-                return Flag("questLinkCopy", true)
-            end, function(value)
-                SetQoL("questLinkCopy", value)
-            end, "Shift-click inserts a quest link into the active chat box. A normal click only shows Blizzard's quest tip (no popup, no clipboard — Forever blocks addon clipboard writes).")
             api:AddButtonRow("Clear saved chat", "Clear Saved Chat", function()
                 local chat = XiusUI.modules and XiusUI.modules.ChatHistory
                 if chat and chat.Clear then
@@ -339,27 +334,6 @@ Lib:RegisterModule({
         end
     end,
 })
-
-local UT = XiusUI.modules and XiusUI.modules.Tooltip
-
-local function TooltipDB()
-    if UT and UT.GetDB then
-        return UT:GetDB()
-    end
-    local core = XiusUI.CoreDB and XiusUI:CoreDB() or {}
-    if type(core.tooltip) ~= "table" then
-        core.tooltip = {}
-    end
-    return core.tooltip
-end
-
-local function SetTooltip(key, value)
-    local db = TooltipDB()
-    db[key] = value
-    if UT and UT.Apply then
-        UT:Apply()
-    end
-end
 
 local DM = XiusUI.modules and XiusUI.modules.DruidMana
 
@@ -430,81 +404,6 @@ Lib:RegisterModule({
                 SetDruidMana("fiveSecondRule", value)
             end, "Marker sweeps the mana bar for 5 seconds after a mana-cost spell.")
         end
-    end,
-})
-
-Lib:RegisterModule({
-    id = "Tooltip",
-    title = "Tooltip",
-    menuTitle = "Tooltip",
-    group = "Utilities & System",
-    order = 46,
-    builtin = true,
-    hidePageTitle = true,
-    getDB = function()
-        return TooltipDB()
-    end,
-    onResetDefaults = function()
-        if UT and UT.ResetDefaults then
-            UT:ResetDefaults()
-        end
-    end,
-    buildContent = function(_, api)
-        local db = TooltipDB()
-        local function Flag(key, fallback)
-            if db[key] == nil then
-                return fallback and true or false
-            end
-            return db[key] and true or false
-        end
-
-        api:AddSection("Guild")
-        api:AddCheckbox("Show Player Guild in Tooltip", function()
-            return Flag("showPlayerGuild", true)
-        end, function(value)
-            SetTooltip("showPlayerGuild", value)
-        end, "Shows <Guild Name> under the player name on unit tooltips.")
-        api:AddCheckbox("Show Guild Rank", function()
-            return Flag("showGuildRank", false)
-        end, function(value)
-            SetTooltip("showGuildRank", value)
-        end, "Adds the player's guild rank next to their guild name.")
-
-        api:AddSection("Guild Colors")
-        api:AddColorPicker("Your guild color", function()
-            local c = db.ownGuildColor
-            return (c and c.r) or 0.25, (c and c.g) or 0.90, (c and c.b) or 0.55
-        end, function(r, g, b)
-            SetTooltip("ownGuildColor", { r = r, g = g, b = b })
-        end, "Color for members of your guild.")
-        api:AddColorPicker("Other guilds color", function()
-            local c = db.otherGuildColor
-            return (c and c.r) or 0.55, (c and c.g) or 0.80, (c and c.b) or 1.00
-        end, function(r, g, b)
-            SetTooltip("otherGuildColor", { r = r, g = g, b = b })
-        end, "Color for players in other guilds.")
-
-        api:AddSection("Layout")
-        api:AddCheckbox("Word-wrap long tooltip lines", function()
-            return Flag("wordWrapLongLines", true)
-        end, function(value)
-            SetTooltip("wordWrapLongLines", value)
-        end, "Wraps long tooltip lines instead of stretching the tip across the screen.")
-        api:AddSlider("Max tooltip width", 260, 500, 10, function()
-            local width = tonumber(db.maxTooltipWidth)
-            if not width then
-                return 340
-            end
-            if width < 260 then
-                return 260
-            end
-            if width > 500 then
-                return 500
-            end
-            return width
-        end, function(value)
-            SetTooltip("maxTooltipWidth", value)
-        end, "Max width in pixels before a tooltip line wraps. Default 340.")
     end,
 })
 
