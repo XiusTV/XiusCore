@@ -172,6 +172,12 @@ function XiusUI:ApplyProfileModules()
     elseif tooltip and tooltip.Apply then
         pcall(tooltip.Apply, tooltip)
     end
+    local lfg = modules.LFG
+    if lfg and lfg.Fn and lfg.Fn.ApplyLive then
+        pcall(lfg.Fn.ApplyLive)
+    elseif lfg and lfg.ApplySettings then
+        pcall(lfg.ApplySettings, lfg)
+    end
     local druidMana = modules.DruidMana
     if druidMana and druidMana.Apply then
         pcall(druidMana.Apply, druidMana)

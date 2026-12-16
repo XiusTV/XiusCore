@@ -297,6 +297,15 @@ Lib.catalog = {
         description = "Unit and item tooltips with GearScore, average iLvl, talents, guild ranks, classic dark styling, class/quality borders, and docked bars. Type /xtt.",
         addon = "XiusTooltip",
     },
+    LFG = {
+        id = "LFG",
+        menuTitle = "LFG",
+        title = "Xius LFG",
+        group = "Utilities & System",
+        order = 45,
+        description = "Dual-pane Group Finder browse with filters, whispers, and distance sort. Type /xlfg.",
+        addon = "XiusLFG",
+    },
     ClassQoL = {
         id = "ClassQoL",
         menuTitle = "Class QoL",
@@ -358,7 +367,7 @@ Lib.catalog = {
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Profiles" } },
     { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead" } },
-    { title = "Utilities & System", ids = { "QoL", "Tooltip", "ClassQoL", "Graphics", "Debug", "Usage", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
+    { title = "Utilities & System", ids = { "QoL", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "Usage", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
     { title = "Info", ids = { "About" } },
 }
 
@@ -457,6 +466,7 @@ local TITLE_BY_ID = {
     QoL = "Quality of Life",
     KillStreak = "Kill Streak",
     Tooltip = "Tooltip",
+    LFG = "LFG",
     ClassQoL = "Class QoL",
     DruidMana = "Class QoL",
     SpellUpgrade = "Spell Upgrade",
@@ -2301,6 +2311,7 @@ Lib.SEARCH_KEYWORDS = {
     LayerSwap = "layer swap host phase cluster",
     Debug = "debug lua error taint bug",
     Tooltip = "tooltip gearscore ilvl talents guild rank border bars health power cursor",
+    LFG = "lfg group finder browse whispers invite distance dungeon players groups listing",
     ClassQoL = "class qol druid mana bar form cat bear boomkin five second rule fsr shapeshift hunter mage paladin priest rogue shaman warlock warrior",
 }
 
