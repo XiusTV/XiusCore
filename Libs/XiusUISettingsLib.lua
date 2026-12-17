@@ -254,8 +254,8 @@ Lib.catalog = {
         id = "Usage",
         menuTitle = "Addon Usage",
         title = "Addon Usage",
-        group = "Utilities & System",
-        order = 53,
+        group = "Core",
+        order = 2,
         builtin = true,
         description = "Shows addon memory and CPU while this page is open. Type /xius usage or /xusage.",
     },
@@ -349,7 +349,7 @@ Lib.catalog = {
         menuTitle = "Profiles",
         title = "Profiles",
         group = "Core",
-        order = 2,
+        order = 3,
         builtin = true,
         description = "Switches Global and Per-Character settings and shows the active profile.",
     },
@@ -365,9 +365,9 @@ Lib.catalog = {
 }
 
 Lib.groupOrder = {
-    { title = "Core", ids = { "General", "Profiles" } },
+    { title = "Core", ids = { "General", "Usage", "Profiles" } },
     { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead" } },
-    { title = "Utilities & System", ids = { "QoL", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "Usage", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
+    { title = "Utilities & System", ids = { "QoL", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
     { title = "Info", ids = { "About" } },
 }
 

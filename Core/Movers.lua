@@ -1,7 +1,7 @@
 local addonName, ns = ...
 
 --[[
-    XiusCore Frame Mover Engine (WoW: Forever 16001)
+    XiusCore Frame Mover Engine (WoW: Forever / Modern)
     - Toggleable alignment center crosshair + grid when Unlock Frames is active
     - 6px magnetic snapping to screen center and adjacent Xius* frame edges
     - Compact floating coordinates bar on the selected mover with 1px arrow-key

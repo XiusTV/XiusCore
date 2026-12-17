@@ -2,7 +2,7 @@ local addonName, ns = ...
 
 --[[
     Lazy on-demand service bus for the Xius addons.
-    Interface 16001 (WoW Forever) with retail C_ APIs.
+    Modern and WoW Forever C_ APIs.
 
     Nothing in this file creates a frame, cache, or timer until an addon
     calls XiusCore:UseService(name) or XiusCore:AddItemTooltipHandler.
@@ -42,6 +42,7 @@ local next = next
 local format = string.format
 local floor = math.floor
 local abs = math.abs
+local math_huge = math.huge
 local sort = table.sort
 local concat = table.concat
 local remove = table.remove
@@ -1685,6 +1686,37 @@ function S.MakeSecretValue()
         return value
     end
 
+    function api:SafeString(value, fallback)
+        if self:IsSecret(value) then
+            return fallback
+        end
+        local ok, kind = pcall(type, value)
+        if not ok or kind ~= "string" then
+            return fallback
+        end
+        return value
+    end
+
+    function api:ReadableBool(value, fallback)
+        if self:IsSecret(value) then
+            return fallback
+        end
+        if value == true or value == 1 then
+            return true
+        end
+        if value == false or value == 0 then
+            return false
+        end
+        return fallback
+    end
+
+    function api:SafeEquals(a, b)
+        if self:IsSecret(a) or self:IsSecret(b) then
+            return false
+        end
+        return a == b
+    end
+
     function api:ReadableNumber(value, fallback)
         if self:IsSecret(value) then
             return fallback
@@ -1694,13 +1726,16 @@ function S.MakeSecretValue()
             return fallback
         end
         if kind == "number" then
-            return value
+            if value == value and value > -math_huge and value < math_huge then
+                return value
+            end
+            return fallback
         end
         if kind ~= "string" then
             return fallback
         end
         local nOk, number = pcall(tonumber, value)
-        if not nOk or not number then
+        if not nOk or type(number) ~= "number" or number ~= number or number <= -math_huge or number >= math_huge then
             return fallback
         end
         return number
@@ -1967,14 +2002,11 @@ function S.IsCompareTooltip(tooltip)
     return name:find("ShoppingTooltip", 1, true) ~= nil
 end
 
-function S.SkipTooltip(tooltip)
-    if (S.tipDepth or 0) > 0 then
+function S.SkipTooltipCore(tooltip)
+    if (S.tipDepth or 0) > 0 or S.Hidden(tooltip) then
         return true
     end
-    if type(tooltip) ~= "table" then
-        return true
-    end
-    if tooltip.xiusScanner then
+    if type(tooltip) ~= "table" or tooltip.xiusScanner then
         return true
     end
     if S.IsCompareTooltip(tooltip) then
@@ -1986,6 +2018,10 @@ function S.SkipTooltip(tooltip)
             return true
         end
     end
+    return false
+end
+
+function S.IsTooltipAnchorNone(tooltip)
     local name
     if tooltip.GetName then
         local ok, value = pcall(tooltip.GetName, tooltip)
@@ -2017,6 +2053,10 @@ function S.SkipTooltip(tooltip)
     return false
 end
 
+function S.SkipTooltip(tooltip)
+    return S.SkipTooltipCore(tooltip) or S.IsTooltipAnchorNone(tooltip)
+end
+
 function S.TipChannel(name)
     local channels = S.tipChannels
     if not channels then
@@ -2026,21 +2066,44 @@ function S.TipChannel(name)
 end
 
 function S.DispatchTooltip(channel, tooltip, data)
-    if S.SkipTooltip(tooltip) or S.TooltipHasSecrets(tooltip) then
+    if S.SkipTooltipCore(tooltip) then
         return
     end
     local list = channel and channel.handlers
     if not list or #list == 0 then
         return
     end
+    local checkedAnchor, anchorNone = false, false
+    local checkedSecret, hasSecrets = false, false
     S.tipDepth = (S.tipDepth or 0) + 1
     for i = 1, #list do
         local row = list[i]
-        local ok, err = pcall(row.fn, tooltip, data)
-        if not ok and not row.failed then
-            row.failed = true
-            if XiusCore.Print then
-                XiusCore:Print("Tooltip handler " .. row.id .. ": " .. tostring(err), true)
+        local skip = false
+        if not row.allowAnchorNone then
+            if not checkedAnchor then
+                checkedAnchor = true
+                anchorNone = S.IsTooltipAnchorNone(tooltip)
+            end
+            if anchorNone then
+                skip = true
+            end
+        end
+        if not skip and not row.allowSecret then
+            if not checkedSecret then
+                checkedSecret = true
+                hasSecrets = S.TooltipHasSecrets(tooltip)
+            end
+            if hasSecrets then
+                skip = true
+            end
+        end
+        if not skip then
+            local ok, err = pcall(row.fn, tooltip, data)
+            if not ok and not row.failed then
+                row.failed = true
+                if XiusCore.Print then
+                    XiusCore:Print("Tooltip handler " .. row.id .. ": " .. tostring(err), true)
+                end
             end
         end
     end
@@ -2086,17 +2149,21 @@ function S.HookTipChannel(name, dataType, callback)
     end
 end
 
-function S.TipAddChannel(_, channelName, id, priority, fn)
+function S.TipAddChannel(_, channelName, id, priority, fn, opts)
     local channel = S.TipChannel(channelName)
     if not channel or type(id) ~= "string" or id == "" or type(fn) ~= "function" then
         return false
     end
     priority = tonumber(priority) or 0
+    local allowSecret = type(opts) == "table" and opts.allowSecret == true or false
+    local allowAnchorNone = type(opts) == "table" and opts.allowAnchorNone == true or false
     local list = channel.handlers
     for i = 1, #list do
         if list[i].id == id then
             list[i].priority = priority
             list[i].fn = fn
+            list[i].allowSecret = allowSecret
+            list[i].allowAnchorNone = allowAnchorNone
             list[i].failed = nil
             S.SortTipChannel(channel)
             return true
@@ -2107,6 +2174,8 @@ function S.TipAddChannel(_, channelName, id, priority, fn)
         id = id,
         priority = priority,
         fn = fn,
+        allowSecret = allowSecret,
+        allowAnchorNone = allowAnchorNone,
         order = channel.order,
     }
     S.SortTipChannel(channel)
@@ -2128,8 +2197,8 @@ function S.TipRemoveChannel(_, channelName, id)
     return false
 end
 
-function S.TipAdd(self, id, priority, fn)
-    return S.TipAddChannel(self, "Item", id, priority, fn)
+function S.TipAdd(self, id, priority, fn, opts)
+    return S.TipAddChannel(self, "Item", id, priority, fn, opts)
 end
 
 function S.TipRemove(self, id)
@@ -2159,12 +2228,12 @@ function S.MakeTooltipBus()
     }
 end
 
-function S.AddTipHandler(channel, id, priority, fn)
+function S.AddTipHandler(channel, id, priority, fn, opts)
     local bus = XiusCore:UseService("TooltipBus")
     if not bus or type(bus.AddChannel) ~= "function" then
         return false
     end
-    return bus:AddChannel(channel, id, priority, fn)
+    return bus:AddChannel(channel, id, priority, fn, opts)
 end
 
 function S.RemoveTipHandler(channel, id)
@@ -2176,24 +2245,24 @@ function S.RemoveTipHandler(channel, id)
     return bus:RemoveChannel(channel, id)
 end
 
-function XiusCore:AddItemTooltipHandler(id, priority, fn)
-    return S.AddTipHandler("Item", id, priority, fn)
+function XiusCore:AddItemTooltipHandler(id, priority, fn, opts)
+    return S.AddTipHandler("Item", id, priority, fn, opts)
 end
 
 function XiusCore:RemoveItemTooltipHandler(id)
     return S.RemoveTipHandler("Item", id)
 end
 
-function XiusCore:AddUnitTooltipHandler(id, priority, fn)
-    return S.AddTipHandler("Unit", id, priority, fn)
+function XiusCore:AddUnitTooltipHandler(id, priority, fn, opts)
+    return S.AddTipHandler("Unit", id, priority, fn, opts)
 end
 
 function XiusCore:RemoveUnitTooltipHandler(id)
     return S.RemoveTipHandler("Unit", id)
 end
 
-function XiusCore:AddSpellTooltipHandler(id, priority, fn)
-    return S.AddTipHandler("Spell", id, priority, fn)
+function XiusCore:AddSpellTooltipHandler(id, priority, fn, opts)
+    return S.AddTipHandler("Spell", id, priority, fn, opts)
 end
 
 function XiusCore:RemoveSpellTooltipHandler(id)
@@ -2443,7 +2512,7 @@ end
 
 -- Blizzard GameTooltip_SetDefaultAnchor SetPoints to GameTooltipDefaultContainer
 -- without ClearAllPoints. Leftover addon SetPoints (XiusTooltip custom anchor,
--- MarksBar, GearSet, Questie, etc.) then trip:
+-- MarksBar, GearSet, etc.) then trip:
 --   Action[SetPoint] failed because[SetPoint would result in anchor family connection]
 -- Clear points first so Blizzard's container anchor can always succeed.
 function S.InstallTooltipAnchorGuard()
@@ -2498,6 +2567,76 @@ end
 
 function XiusCore:InstallTooltipAnchorGuard()
     return S.InstallTooltipAnchorGuard()
+end
+
+function XiusCore:SafeFrameSize(frame, fbW, fbH)
+    if S.Hidden(frame) or type(frame) ~= "table" then
+        return fbW, fbH
+    end
+    local w, h = fbW, fbH
+    if type(frame.GetWidth) == "function" then
+        local okW, rawW = pcall(frame.GetWidth, frame)
+        if okW then
+            w = S.SafeDimension(rawW, fbW)
+        end
+    end
+    if type(frame.GetHeight) == "function" then
+        local okH, rawH = pcall(frame.GetHeight, frame)
+        if okH then
+            h = S.SafeDimension(rawH, fbH)
+        end
+    end
+    return w, h
+end
+
+function XiusCore:GetUnitClass(unit)
+    if unit == "player" and S._playerClassFile then
+        return S._playerClassName, S._playerClassFile, S._playerClassID
+    end
+    if type(UnitClass) ~= "function" then
+        return nil, nil, nil
+    end
+    local ok, loc, file, id = pcall(UnitClass, unit)
+    if not ok then
+        return nil, nil, nil
+    end
+    loc = S.Str(loc)
+    file = S.Str(file)
+    id = S.Num(id)
+    if unit == "player" and file then
+        S._playerClassName = loc
+        S._playerClassFile = file
+        S._playerClassID = id
+    end
+    return loc, file, id
+end
+
+function XiusCore:GetClassColor(classFile)
+    classFile = S.Str(classFile)
+    if not classFile then
+        return 1, 1, 1, "ffffffff"
+    end
+    local cc = _G.C_ClassColor
+    if type(cc) == "table" and type(cc.GetClassColor) == "function" then
+        local ok, c = pcall(cc.GetClassColor, classFile)
+        if ok and not S.Hidden(c) and type(c) == "table" then
+            local r, g, b = S.Num(c.r), S.Num(c.g), S.Num(c.b)
+            local hex = S.Str(c.colorStr) or format("ff%02x%02x%02x", floor((r or 1) * 255 + 0.5), floor((g or 1) * 255 + 0.5), floor((b or 1) * 255 + 0.5))
+            if r and g and b then
+                return r, g, b, hex
+            end
+        end
+    end
+    local rcc = _G.CUSTOM_CLASS_COLORS or _G.RAID_CLASS_COLORS
+    local c = type(rcc) == "table" and rcc[classFile]
+    if type(c) == "table" and not S.Hidden(c) then
+        local r, g, b = S.Num(c.r), S.Num(c.g), S.Num(c.b)
+        if r and g and b then
+            local hex = S.Str(c.colorStr) or format("ff%02x%02x%02x", floor(r * 255 + 0.5), floor(g * 255 + 0.5), floor(b * 255 + 0.5))
+            return r, g, b, hex
+        end
+    end
+    return 1, 1, 1, "ffffffff"
 end
 
 ---------------------------------------------------------------------------

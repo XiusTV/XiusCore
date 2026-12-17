@@ -199,13 +199,13 @@ end
 
 local function ApplyArrow(button, collapsed)
     local icon = button.icon
-    -- Expanded (open): point LEFT (<) = collapse inward.
-    -- Collapsed (closed): point RIGHT (>) = expand outward.
+    -- Expanded (open): point RIGHT (>) = collapse toward the right edge.
+    -- Collapsed (closed): point LEFT (<) = expand back onto screen.
     if icon and icon.SetAtlas and icon.SetRotation and ArrowAtlasReady() then
         if button.arrowCollapsed ~= collapsed or not button.arrowUsesAtlas then
             icon:SetAtlas(ATLAS)
             icon:SetSize(16, 16)
-            icon:SetRotation(collapsed and 0 or math.pi)
+            icon:SetRotation(collapsed and math.pi or 0)
             button.arrowCollapsed = collapsed
             button.arrowUsesAtlas = true
         end
@@ -218,7 +218,7 @@ local function ApplyArrow(button, collapsed)
     end
     button.arrowUsesAtlas = false
     button.label:Show()
-    button.label:SetText(collapsed and ">" or "<")
+    button.label:SetText(collapsed and "<" or ">")
 end
 
 local function Paint(button, hot, down)

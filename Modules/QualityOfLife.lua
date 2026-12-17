@@ -197,6 +197,7 @@ Data.defaults = {
     hideBlizzardPartyRaid = false,
     pvpAfkWarning = true,
     pvpAfkSound = false,
+    disenchantValue = true,
 }
 
 State.groupFramesPending = false

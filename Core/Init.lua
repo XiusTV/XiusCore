@@ -3,7 +3,7 @@ local addonName, ns = ...
 --[[
     Xius UI
     Shared namespace, module registry, and saved-variable migration.
-    Interface 120105 / 120107 (modern) and 16001 (WoW Forever).
+    Modern and WoW Forever clients.
 ]]
 
 local pairs = pairs
@@ -15,11 +15,11 @@ local remove = table.remove
 
 XiusUI = XiusUI or {}
 
-XiusUI.VERSION = "1.3.0"
+XiusUI.VERSION = "1.4.0"
 XiusUI.TITLE = "Xius Core"
 XiusUI.isCore = true
 
--- Midnight/16001 can hand back secret values or secret tables. Reading or comparing one throws.
+-- Modern / Forever can hand back secret values or secret tables. Reading or comparing one throws.
 -- issecretvalue / issecrettable / canaccessvalue run before type(), tostring, format, or concat.
 function XiusUI:Hidden(value)
     if issecretvalue then
@@ -267,6 +267,7 @@ end
 
 XiusUI.PAGE_ORDER = {
     { id = "General", label = "General", icon = "Interface\\Icons\\INV_Misc_Gear_01" },
+    { id = "Usage", label = "Addon Usage", icon = "Interface\\Icons\\INV_Gizmo_01" },
     { id = "Threat", label = "Threat Meter", icon = "Interface\\Icons\\Ability_Warrior_DefensiveStance" },
     { id = "XPRep", label = "XP & Rep", icon = "Interface\\Icons\\INV_Misc_Coin_01" },
     { id = "Marks", label = "Marks Bar", icon = "Interface\\Icons\\Ability_Hunter_MarkedForDeath" },
@@ -274,7 +275,6 @@ XiusUI.PAGE_ORDER = {
     { id = "QoL", label = "Quality of Life", icon = "Interface\\Icons\\INV_Misc_Wrench_01" },
     { id = "Graphics", label = "Max Graphics", icon = "Interface\\Icons\\INV_Misc_Gem_Pearl_03" },
     { id = "Debug", label = "Debug", icon = "Interface\\Icons\\INV_Misc_PunchCards_Red" },
-    { id = "Usage", label = "Addon Usage", icon = "Interface\\Icons\\INV_Gizmo_01" },
     { id = "GearSet", label = "Gear Set", icon = "Interface\\Icons\\INV_Chest_Plate_20" },
     { id = "KillStreak", label = "Kill Streak", icon = "Interface\\Icons\\Ability_DualWield" },
     { id = "SpellUpgrade", label = "Spell Upgrade", icon = "Interface\\Icons\\INV_Misc_Book_09" },

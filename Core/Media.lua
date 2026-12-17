@@ -2,7 +2,7 @@ local addonName, ns = ...
 
 --[[
     Authentic Blizzard Default UI styling & shared widget factories (XiusCore.UI / XiusUI.Media)
-    shared across all 8 Xius addons for WoW: Forever (16001).
+    shared across all Xius addons for WoW: Forever and Modern clients.
 ]]
 
 local type = type

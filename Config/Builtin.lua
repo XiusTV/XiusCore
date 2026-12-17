@@ -101,6 +101,11 @@ Lib:RegisterModule({
             end, function(value)
                 SetQoL("repairMode", value)
             end)
+            api:AddCheckbox("Show disenchant value on item tooltips", function()
+                return Flag("disenchantValue", true)
+            end, function(value)
+                SetQoL("disenchantValue", value)
+            end, "Displays expected auction house disenchant value on eligible equipment tooltips (hold Shift for material breakdown).")
         elseif activeTab == "automation" then
             api:AddSection("PvP AFK")
             api:AddCheckbox("PvP AFK 30s Countdown Warning", function()

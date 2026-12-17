@@ -1528,8 +1528,8 @@ function ns.Usage:RegisterPage()
         id = "Usage",
         title = "Addon Usage",
         menuTitle = "Addon Usage",
-        group = "Utilities & System",
-        order = 53,
+        group = "Core",
+        order = 2,
         builtin = true,
         slashCommands = { "/xusage" },
         buildContent = function(host)
