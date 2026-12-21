@@ -2367,17 +2367,10 @@ function H.HookGroupFrame(frame)
         if not H.HidePartyRaid() then
             return
         end
+        pcall(self.SetAlpha, self, 0)
         if H.InFight() then
-            pcall(self.SetAlpha, self, 0)
             State.groupFramesPending = true
-            return
         end
-        if State.groupHiding then
-            return
-        end
-        State.groupHiding = true
-        pcall(self.Hide, self)
-        State.groupHiding = false
     end)
     if ok then
         State.groupHooked[frame] = true
@@ -2427,18 +2420,9 @@ function H.ApplyGroupFrames()
         if frame then
             H.HookGroupFrame(frame)
             if hide then
-                if RegisterStateDriver then
-                    pcall(RegisterStateDriver, frame, "visibility", "hide")
-                end
+                -- Alpha-only hiding avoids RegisterStateDriver/Hide/EnableMouse taint
+                -- on protected Blizzard party/raid frames during combat roster updates.
                 pcall(frame.SetAlpha, frame, 0)
-                if frame.EnableMouse then
-                    pcall(frame.EnableMouse, frame, false)
-                end
-                if not State.groupHiding then
-                    State.groupHiding = true
-                    pcall(frame.Hide, frame)
-                    State.groupHiding = false
-                end
                 State.groupFramesArmed = true
             else
                 State.groupFramesArmed = false
@@ -2446,9 +2430,6 @@ function H.ApplyGroupFrames()
                     pcall(UnregisterStateDriver, frame, "visibility")
                 end
                 pcall(frame.SetAlpha, frame, 1)
-                if frame.EnableMouse then
-                    pcall(frame.EnableMouse, frame, true)
-                end
             end
         end
     end
@@ -4560,7 +4541,7 @@ function H.IsForeverRealm(realm)
     if realm and find(realm, "^CAMWOW") ~= nil then
         return true
     end
-    if WOW_PROJECT_ID == 16001 then
+    if XiusCore and XiusCore.IsForeverClient and XiusCore:IsForeverClient() then
         return true
     end
     return false

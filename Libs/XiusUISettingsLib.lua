@@ -240,6 +240,15 @@ Lib.catalog = {
         url = "https://www.curseforge.com/wow/addons/xius-gear-set/",
         addon = "XiusGearSet",
     },
+    OneBank = {
+        id = "OneBank",
+        menuTitle = "One Bank",
+        title = "Xius One Bank",
+        group = "Utilities & System",
+        order = 56,
+        description = "Unified single-frame bank combining all bank slots and bags with live search, bag highlighting, sorting, and offline viewing. Type /xbank.",
+        addon = "XiusOneBank",
+    },
     Debug = {
         id = "Debug",
         menuTitle = "Debug",
@@ -294,7 +303,7 @@ Lib.catalog = {
         title = "Xius Tooltip",
         group = "Utilities & System",
         order = 46,
-        description = "Unit and item tooltips with GearScore, average iLvl, talents, guild ranks, classic dark styling, class/quality borders, and docked bars. Type /xtt.",
+        description = "Unit and item tooltips with Gear Rating, average iLvl, talents, guild ranks, classic dark styling, class/quality borders, and docked bars. Type /xtt.",
         addon = "XiusTooltip",
     },
     LFG = {
@@ -305,6 +314,15 @@ Lib.catalog = {
         order = 45,
         description = "Dual-pane Group Finder browse with filters, whispers, and distance sort. Type /xlfg.",
         addon = "XiusLFG",
+    },
+    Maps = {
+        id = "Maps",
+        menuTitle = "Maps",
+        title = "Xius Maps",
+        group = "Utilities & System",
+        order = 44,
+        description = "Unified Azeroth world map, dungeon maps & routing, and flight master map. Type /xmaps.",
+        addon = "XiusMaps",
     },
     ClassQoL = {
         id = "ClassQoL",
@@ -324,16 +342,6 @@ Lib.catalog = {
         description = "Reviews outdated action-bar ranks, keeps intentional down-ranks, and can warn you or your group.",
         url = "https://www.curseforge.com/wow/addons/xius-spell-upgrade",
         addon = "XiusSpellUpgrade",
-    },
-    LayerSwap = {
-        id = "LayerSwap",
-        menuTitle = "Layer Swap",
-        title = "Layer Swap",
-        group = "Utilities & System",
-        order = 80,
-        description = "Shows your current layer, swaps layers without restriction, and optionally hosts swaps for others. Type /xlayer.",
-        addon = "XiusLayer",
-        -- No public CurseForge page yet; missing-addon card falls back to description text.
     },
     General = {
         id = "General",
@@ -367,7 +375,7 @@ Lib.catalog = {
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Usage", "Profiles" } },
     { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead" } },
-    { title = "Utilities & System", ids = { "QoL", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "GearSet", "KillStreak", "SpellUpgrade", "LayerSwap" } },
+    { title = "Utilities & System", ids = { "QoL", "Maps", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "GearSet", "OneBank", "KillStreak", "SpellUpgrade" } },
     { title = "Info", ids = { "About" } },
 }
 
@@ -471,7 +479,7 @@ local TITLE_BY_ID = {
     DruidMana = "Class QoL",
     SpellUpgrade = "Spell Upgrade",
     SpellRanks = "Spell Upgrade",
-    LayerSwap = "Layer Swap",
+    Maps = "Maps",
     Quest = "Quality of Life",
     General = "General",
 }
@@ -565,6 +573,9 @@ function Lib:RegisterModule(spec)
     end
     if spec.id == "DruidMana" then
         spec.id = "ClassQoL"
+    end
+    if spec.id == "FlightMap" or spec.id == "LayerSwap" then
+        return nil
     end
     local entry = self:CatalogEntry(spec.id)
     local existing = self.modules[spec.id]
@@ -2302,15 +2313,15 @@ Lib.SEARCH_KEYWORDS = {
     SpellUpgrade = "spell upgrade spell ranks downrank action bar rank",
     ItsDead = "its dead it's dead lethal dot finisher execute nameplate",
     XPRep = "xp rep experience rested reputation tracker",
-    QoL = "quality of life qol loot vendor repair pvp afk quest chat summon",
+    QoL = "quality of life qol loot vendor repair pvp afk quest chat summon minimap buttons collector tray",
     Threat = "threat meter aggro tank warning",
     Marks = "marks bar raid target world marker",
     Graphics = "max graphics view distance lighting preset fps",
     GearSet = "gear set equipment trinket queue flyout",
     KillStreak = "kill streak banner sound pvp",
-    LayerSwap = "layer swap host phase cluster",
+    Maps = "map world continent dungeon raid route flight portal clouds town",
     Debug = "debug lua error taint bug",
-    Tooltip = "tooltip gearscore ilvl talents guild rank border bars health power cursor",
+    Tooltip = "tooltip gear rating ilvl talents guild rank border bars health power cursor",
     LFG = "lfg group finder browse whispers invite distance dungeon players groups listing",
     ClassQoL = "class qol druid mana bar form cat bear boomkin five second rule fsr shapeshift hunter mage paladin priest rogue shaman warlock warrior",
 }

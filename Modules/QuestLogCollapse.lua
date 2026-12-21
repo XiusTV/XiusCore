@@ -107,7 +107,26 @@ local function QoLDB()
     return XiusCoreDB.qol
 end
 
+local function MapsOwnsCollapse()
+    if C_AddOns and C_AddOns.IsAddOnLoaded then
+        local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusMaps")
+        if ok and loaded then
+            return true
+        end
+    end
+    if IsAddOnLoaded then
+        local ok, loaded = pcall(IsAddOnLoaded, "XiusMaps")
+        if ok and loaded then
+            return true
+        end
+    end
+    return false
+end
+
 local function ArrowEnabled()
+    if MapsOwnsCollapse() then
+        return false
+    end
     local db = QoLDB()
     if not db or db.questLogCollapse == nil then
         return true
@@ -317,6 +336,10 @@ local function Supported(map)
     return false
 end
 
+local function HideStockWanted()
+    return ArrowEnabled() or MapsOwnsCollapse()
+end
+
 local function HideStock(frame)
     if not frame or frame == btn or InCombat() then
         return
@@ -324,7 +347,7 @@ local function HideStock(frame)
     if not frame.qlcHooked and frame.HookScript then
         frame.qlcHooked = true
         frame:HookScript("OnShow", function(self)
-            if ArrowEnabled() then
+            if HideStockWanted() then
                 if InCombat() then
                     combatQueued = true
                 else
@@ -334,7 +357,7 @@ local function HideStock(frame)
         end)
         stockHidden[#stockHidden + 1] = frame
     end
-    if ArrowEnabled() then
+    if HideStockWanted() then
         frame:Hide()
     end
 end
@@ -431,6 +454,9 @@ end
 ns.QuestLogCollapse = ns.QuestLogCollapse or {}
 
 function ns.QuestLogCollapse.IsInstanceMapActive(map)
+    if _G.XiusMapsDungeonEmbedded and FrameShown(_G.XiusMapsDungeonEmbedded) then
+        return true
+    end
     if map and map.GetMapID and C_Map and C_Map.GetMapInfo then
         local ok, rawID = pcall(map.GetMapID, map)
         local id = ok and SafeNumber(rawID, nil) or nil
@@ -775,13 +801,16 @@ local function HookMap(map)
             hooksecurefunc(map, name, RefreshSoon)
         end
     end
-    _G.XiusCore_RefreshQuestCollapser = function()
+    ns.RefreshQuestCollapser = function()
         local curMap = MapFrame()
         if btn and curMap and not InCombat() then
             Place(btn, curMap)
         else
             RefreshSoon()
         end
+    end
+    if XiusUI and XiusUI.modules and XiusUI.modules.Quest then
+        XiusUI.modules.Quest.RefreshCollapser = ns.RefreshQuestCollapser
     end
 end
 
@@ -816,7 +845,11 @@ TrySetup = function()
             btn.placedOpen = nil
             btn.placedWidth = nil
         end
-        RestoreStockToggles()
+        if MapsOwnsCollapse() then
+            HideStockToggles(map)
+        else
+            RestoreStockToggles()
+        end
         return
     end
     HookMap(map)

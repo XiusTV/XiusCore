@@ -2,9 +2,9 @@ local addonName, ns = ...
 
 --[[
     Druid Mana Bar (XiusCore built-in)
-    Ports MiniDruidMana behavior: shows a mana bar under the player frame while a
-    Druid is in a non-mana form (cat / bear / boomkin), with optional always-on
-    text and a five-second-rule sweep marker. Disable MiniDruidMana if you use this.
+    Shows a mana bar under the player frame while a Druid is in a non-mana
+    form (cat / bear / boomkin), with optional always-on text and a
+    five-second-rule sweep marker.
 ]]
 
 local DM = {}
@@ -115,11 +115,6 @@ function DM:ResetDefaults()
     self:Apply()
 end
 
-function DM:MiniDruidManaLoaded()
-    return (_G.MiniDruidManaDB ~= nil) or (C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("MiniDruidMana"))
-        or (IsAddOnLoaded and IsAddOnLoaded("MiniDruidMana"))
-end
-
 function DM:HasFiveSecondRule()
     local project = WOW_PROJECT_ID
     if project == nil then
@@ -139,23 +134,38 @@ local function GetFlashOffset(art)
     return art.FlashX, art.FlashY
 end
 
+local function SafeNumber(value)
+    local svc = XiusCore and XiusCore.UseService and XiusCore:UseService("SecretValue")
+    if svc and svc.ReadableNumber then
+        return svc:ReadableNumber(value, nil)
+    end
+    if XiusCore and XiusCore.ReadableNumber then
+        return XiusCore:ReadableNumber(value, nil)
+    end
+    if issecretvalue and issecretvalue(value) then
+        return nil
+    end
+    return type(value) == "number" and value or nil
+end
+
 local function GetManaPercentage()
     if UnitPowerPercent then
         local curve = CurveConstants and CurveConstants.ScaleTo100
         local ok, pct = pcall(UnitPowerPercent, "player", powerTypeMana, true, curve)
-        if ok and pct then
-            return pct
+        local safePct = ok and SafeNumber(pct) or nil
+        if safePct ~= nil then
+            return safePct
         end
     end
-    local mana = UnitPower("player", powerTypeMana) or 0
-    local maxMana = UnitPowerMax("player", powerTypeMana) or 0
-    if maxMana == 0 then
-        return 0
+    local mana = SafeNumber(UnitPower("player", powerTypeMana))
+    local maxMana = SafeNumber(UnitPowerMax("player", powerTypeMana))
+    if not mana or not maxMana or maxMana <= 0 then
+        return nil
     end
     return (mana / maxMana) * 100
 end
 
-local function UpdateManaText(mana, maxMana)
+local function UpdateManaText(rawMana, rawMaxMana)
     local container = State.container
     if not container then
         return
@@ -170,13 +180,25 @@ local function UpdateManaText(mana, maxMana)
     percentageText:SetText("")
     valueText:SetText("")
 
+    local mana = SafeNumber(rawMana)
+    local maxMana = SafeNumber(rawMaxMana)
     if mode == "NUMERIC" then
-        centreText:SetText(format("%s / %s", Abbreviate(mana), Abbreviate(maxMana)))
+        if mana ~= nil and maxMana ~= nil then
+            centreText:SetText(format("%s / %s", Abbreviate(mana), Abbreviate(maxMana)))
+        end
     elseif mode == "PERCENT" then
-        centreText:SetText(format("%d%%", GetManaPercentage()))
+        local pct = GetManaPercentage()
+        if pct ~= nil then
+            centreText:SetText(format("%d%%", pct))
+        end
     elseif mode == "BOTH" or db.alwaysShowText or State.hovered then
-        percentageText:SetText(format("%d%%", GetManaPercentage()))
-        valueText:SetText(Abbreviate(mana))
+        local pct = GetManaPercentage()
+        if pct ~= nil then
+            percentageText:SetText(format("%d%%", pct))
+        end
+        if mana ~= nil then
+            valueText:SetText(Abbreviate(mana))
+        end
     end
 end
 
@@ -185,16 +207,16 @@ local function UpdateManaBar()
     if not container then
         return
     end
-    if not DM:GetDB().enabled or not State.isDruid or DM:MiniDruidManaLoaded() then
+    if not DM:GetDB().enabled or not State.isDruid then
         container:Hide()
         return
     end
 
-    local mana = UnitPower("player", powerTypeMana) or 0
-    local maxMana = UnitPowerMax("player", powerTypeMana) or 0
+    local mana = UnitPower("player", powerTypeMana)
+    local maxMana = UnitPowerMax("player", powerTypeMana)
     local manaBar = container.ManaBar
-    manaBar:SetMinMaxValues(0, maxMana)
-    manaBar:SetValue(mana)
+    pcall(manaBar.SetMinMaxValues, manaBar, 0, maxMana or 0)
+    pcall(manaBar.SetValue, manaBar, mana or 0)
     UpdateManaText(mana, maxMana)
 
     local powerType = UnitPowerType("player")
@@ -352,7 +374,6 @@ local function InitManaBar()
     local manaBar = CreateFrame("StatusBar", nil, container)
     manaBar:SetAllPoints()
     if manaBar.SetStatusBarTexture then
-        -- Prefer the HUD atlas texture MiniDruidMana uses; fall back to a plain fill.
         local ok = pcall(manaBar.SetStatusBarTexture, manaBar, "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana")
         if not ok then
             manaBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
@@ -502,7 +523,7 @@ local function UpdateFiveSecondRule()
         return
     end
     local db = DM:GetDB()
-    if db.enabled and db.fiveSecondRule and DM:HasFiveSecondRule() and not DM:MiniDruidManaLoaded() then
+    if db.enabled and db.fiveSecondRule and DM:HasFiveSecondRule() then
         State.fiveSecondDriver:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
     else
         State.fiveSecondDriver:UnregisterEvent("UNIT_SPELLCAST_SUCCEEDED")
@@ -592,15 +613,6 @@ function DM:Apply()
                 DM:Apply()
             end
         end)
-    end
-
-    if self:MiniDruidManaLoaded() then
-        if State.container then
-            State.container:Hide()
-        end
-        StopFiveSecondRule()
-        UpdateFiveSecondRule()
-        return
     end
 
     local enabled = self:GetDB().enabled

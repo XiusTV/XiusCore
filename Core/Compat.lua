@@ -36,9 +36,10 @@ function XiusUI:AddonExists(name)
         end
     end
     if C_AddOns and C_AddOns.GetAddOnInfo then
-        local ok, title = pcall(C_AddOns.GetAddOnInfo, name)
+        local ok, addonId, title = pcall(C_AddOns.GetAddOnInfo, name)
+        addonId = ok and Readable(addonId) or nil
         title = ok and Readable(title) or nil
-        return type(title) == "string" and title ~= ""
+        return (type(addonId) == "string" and addonId ~= "") or (type(title) == "string" and title ~= "")
     end
     return false
 end

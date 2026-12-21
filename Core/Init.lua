@@ -15,9 +15,27 @@ local remove = table.remove
 
 XiusUI = XiusUI or {}
 
-XiusUI.VERSION = "1.4.0"
+XiusUI.VERSION = "1.5.0"
 XiusUI.TITLE = "Xius Core"
 XiusUI.isCore = true
+
+function XiusUI:IsForeverClient()
+    local proj = _G.WOW_PROJECT_ID
+    local camelot = _G.WOW_PROJECT_CAMELOT
+    if proj ~= nil and camelot ~= nil and proj == camelot then
+        return true
+    end
+    if proj == 18 then
+        return true
+    end
+    if type(_G.GetBuildInfo) == "function" then
+        local ok, _, _, _, iface = pcall(_G.GetBuildInfo)
+        if ok and type(iface) == "number" and iface >= 16000 and iface < 20000 then
+            return true
+        end
+    end
+    return false
+end
 
 -- Modern / Forever can hand back secret values or secret tables. Reading or comparing one throws.
 -- issecretvalue / issecrettable / canaccessvalue run before type(), tostring, format, or concat.
@@ -273,12 +291,16 @@ XiusUI.PAGE_ORDER = {
     { id = "Marks", label = "Marks Bar", icon = "Interface\\Icons\\Ability_Hunter_MarkedForDeath" },
     { id = "ItsDead", label = "It's Dead", icon = "Interface\\AddOns\\XiusItsDead\\icon" },
     { id = "QoL", label = "Quality of Life", icon = "Interface\\Icons\\INV_Misc_Wrench_01" },
+    { id = "Maps", label = "Maps", icon = "Interface\\Icons\\INV_Misc_Map_01" },
+    { id = "LFG", label = "LFG", icon = "Interface\\Icons\\INV_Misc_GroupNeedMore" },
+    { id = "Tooltip", label = "Tooltip", icon = "Interface\\Icons\\INV_Misc_Note_01" },
+    { id = "ClassQoL", label = "Class QoL", icon = "Interface\\Icons\\Ability_Druid_TreeofLife" },
     { id = "Graphics", label = "Max Graphics", icon = "Interface\\Icons\\INV_Misc_Gem_Pearl_03" },
     { id = "Debug", label = "Debug", icon = "Interface\\Icons\\INV_Misc_PunchCards_Red" },
     { id = "GearSet", label = "Gear Set", icon = "Interface\\Icons\\INV_Chest_Plate_20" },
+    { id = "OneBank", label = "One Bank", icon = "Interface\\Icons\\INV_Box_02" },
     { id = "KillStreak", label = "Kill Streak", icon = "Interface\\Icons\\Ability_DualWield" },
     { id = "SpellUpgrade", label = "Spell Upgrade", icon = "Interface\\Icons\\INV_Misc_Book_09" },
-    { id = "LayerSwap", label = "Layer Swap", icon = "Interface\\AddOns\\XiusLayer\\Media\\logo" },
 }
 
 function XiusUI:Print(msg, important)

@@ -2511,34 +2511,33 @@ function S.SafeTooltipShow(tooltip)
 end
 
 -- Blizzard GameTooltip_SetDefaultAnchor SetPoints to GameTooltipDefaultContainer
--- without ClearAllPoints. Leftover addon SetPoints (XiusTooltip custom anchor,
--- MarksBar, GearSet, etc.) then trip:
---   Action[SetPoint] failed because[SetPoint would result in anchor family connection]
--- Clear points first so Blizzard's container anchor can always succeed.
+-- without ClearAllPoints. Never overwrite _G.GameTooltip_SetDefaultAnchor (that
+-- taints secure Blizzard tooltip callers). Instead, hook GameTooltip OnHide to
+-- clear any leftover addon anchors once the tooltip closes so Blizzard's next
+-- default anchor never hits an anchor-family connection error.
 function S.InstallTooltipAnchorGuard()
     if S.tooltipAnchorGuarded then
         return true
     end
-    local original = _G.GameTooltip_SetDefaultAnchor
-    if type(original) ~= "function" then
+    local tip = _G.GameTooltip
+    if type(tip) ~= "table" or type(tip.HookScript) ~= "function" then
         return false
     end
-    -- Already wrapped by us (or a compatible suite wrap).
-    if original.__xiusTooltipAnchorGuard then
-        S.tooltipAnchorGuarded = true
-        return true
-    end
-    local function guarded(tooltip, parent)
-        if type(tooltip) == "table" and type(tooltip.ClearAllPoints) == "function" then
-            pcall(tooltip.ClearAllPoints, tooltip)
+    local ok = pcall(tip.HookScript, tip, "OnHide", function(self)
+        if type(self) ~= "table" or S.FrameHasSecrets(self) then
+            return
         end
-        return original(tooltip, parent)
+        if InCombatLockdown and InCombatLockdown() then
+            return
+        end
+        if type(self.ClearAllPoints) == "function" then
+            pcall(self.ClearAllPoints, self)
+        end
+    end)
+    if ok then
+        S.tooltipAnchorGuarded = true
     end
-    guarded.__xiusTooltipAnchorGuard = true
-    _G.GameTooltip_SetDefaultAnchor = guarded
-    S.tooltipAnchorOriginal = original
-    S.tooltipAnchorGuarded = true
-    return true
+    return ok and true or false
 end
 
 function XiusCore:SafeDimension(value, fallback)
@@ -3430,7 +3429,7 @@ function S.MakeAuraCache()
 end
 
 ---------------------------------------------------------------------------
--- Names other addons can share, and the dormant factories
+-- Shared Xius service names and the dormant factories
 ---------------------------------------------------------------------------
 
 XiusCore.Service = {

@@ -125,14 +125,8 @@ local function IsForeverClient(realm)
     if IsCamwowShard(realm) then
         return true
     end
-    if WOW_PROJECT_ID == 16001 then
+    if XiusCore and XiusCore.IsForeverClient and XiusCore:IsForeverClient() then
         return true
-    end
-    if GetBuildInfo then
-        local ok, _, _, _, tocVersion = pcall(GetBuildInfo)
-        if ok and tonumber(tocVersion) == 16001 then
-            return true
-        end
     end
     if GetRealmName then
         local ok, currentRealm = pcall(GetRealmName)

@@ -36,7 +36,7 @@ function UI:ApplyLibraryPolicy()
     end
 end
 
-local PROFILE_KEYS = { "general", "quest", "qol", "druidMana", "threat", "xprep", "graphics", "marks", "killstreak", "itsdead" }
+local PROFILE_KEYS = { "general", "quest", "qol", "druidMana", "threat", "xprep", "graphics", "marks", "killstreak", "itsdead", "tooltip", "onebank", "lfg", "debug", "gearset", "maps", "spellupgrade" }
 local CORE_PROFILE_KEYS = { general = true, qol = true, druidMana = true }
 
 local function CopyValue(value, seen)
@@ -157,6 +157,12 @@ function XiusUI:ApplyProfileModules()
         pcall(gearSet.ApplySettings, gearSet)
     elseif gearSet and gearSet.Apply then
         pcall(gearSet.Apply, gearSet)
+    end
+    local oneBank = modules.OneBank
+    if oneBank and oneBank.ApplySettings then
+        pcall(oneBank.ApplySettings, oneBank)
+    elseif oneBank and oneBank.Apply then
+        pcall(oneBank.Apply, oneBank)
     end
     local qol = modules.QoL
     if qol and qol.Apply then
@@ -543,10 +549,10 @@ local SLASH_PAGES = {
     ranks = "SpellUpgrade",
     spellranks = "SpellUpgrade",
     spellupgrade = "SpellUpgrade",
-    layer = "LayerSwap",
-    layers = "LayerSwap",
-    layerswap = "LayerSwap",
-    xls = "LayerSwap",
+    map = "Maps",
+    maps = "Maps",
+    flight = "Maps",
+    dungeon = "Maps",
     tooltip = "Tooltip",
     tooltips = "Tooltip",
     class = "ClassQoL",
@@ -566,9 +572,14 @@ local SLASH_PAGES = {
     xgfx = "Graphics",
     xkill = "KillStreak",
     xspell = "SpellUpgrade",
-    xlayer = "LayerSwap",
+    xmaps = "Maps",
     xtt = "Tooltip",
     xtooltip = "Tooltip",
+    bank = "OneBank",
+    onebank = "OneBank",
+    xbank = "OneBank",
+    lfg = "LFG",
+    xlfg = "LFG",
 }
 
 SLASH_XIUSUI1 = "/xius"
@@ -581,7 +592,7 @@ SlashCmdList.XIUSUI = function(message)
     end
     local text = lower(Trim(message))
     if text == "" or text == "options" or text == "config" then
-        Lib:Toggle()
+        XiusUI:ToggleOptions()
     elseif text == "unlock" or text == "move" or text == "movers" or text == "toggle" then
         if Lib.ToggleFramesUnlocked then
             Lib:ToggleFramesUnlocked()
@@ -595,14 +606,25 @@ SlashCmdList.XIUSUI = function(message)
         if threat and threat.OpenAbilityThreatWindow then
             threat.OpenAbilityThreatWindow()
         else
-            Lib:Open("Threat")
+            XiusUI:OpenOptions("Threat")
         end
     elseif text == "its dead" or text == "it's dead" or text == "itsdead" then
-        Lib:Open("ItsDead")
+        XiusUI:OpenOptions("ItsDead")
     elseif text == "gear set" or text == "gearset" then
-        Lib:Open("GearSet")
+        XiusUI:OpenOptions("GearSet")
     elseif text == "debug" or text == "xdebug" or text == "xius debug" then
-        Lib:Open("Debug")
+        XiusUI:OpenOptions("Debug")
+    elseif text == "buttons" or text == "minimap" or text == "minimap buttons" or string.find(text, "^buttons%s") then
+        local collector = XiusUI.modules and XiusUI.modules.MinimapButtons
+        local rest = ""
+        if string.find(text, "^buttons%s") then
+            rest = string.sub(text, 9)
+        end
+        if rest ~= "" and collector and collector.HandleSlash then
+            collector:HandleSlash(rest)
+        else
+            XiusUI:OpenOptions("QoL", "minimap")
+        end
     elseif text == "gold" then
         local gold = XiusUI.modules and XiusUI.modules.AccountGold
         if gold and gold.PrintDiagnostics then
@@ -611,10 +633,10 @@ SlashCmdList.XIUSUI = function(message)
             XiusUI:Print("Account Gold module is not loaded.", true)
         end
     elseif SLASH_PAGES[text] then
-        Lib:Open(SLASH_PAGES[text])
+        XiusUI:OpenOptions(SLASH_PAGES[text])
     elseif text == "help" then
-        XiusUI:Print("Commands: /xius, /xius unlock, /xius lock, /xius gold, /xius threat, /xius xp, /xius marks, /xius itsdead, /xius dead, /xius gearset, /xius gear, /xius debug, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer, /xius tooltip, /xius class, /xius usage, /xusage.")
+        XiusUI:Print("Commands: /xius, /xius unlock, /xius lock, /xius gold, /xius buttons, /xius threat, /xius xp, /xius marks, /xius itsdead, /xius dead, /xius gearset, /xius gear, /xius debug, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer, /xius tooltip, /xius bank, /xius lfg, /xius class, /xius usage, /xusage.")
     else
-        Lib:Open()
+        XiusUI:OpenOptions()
     end
 end

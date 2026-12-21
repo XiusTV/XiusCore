@@ -102,11 +102,13 @@ local function ToggleMovers()
 end
 
 local function OpenSettings()
+    if XiusUI.ToggleOptions then
+        XiusUI:ToggleOptions()
+        return
+    end
     local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
     if lib and lib.Toggle then
         lib:Toggle()
-    elseif XiusUI.ToggleOptions then
-        XiusUI:ToggleOptions()
     end
 end
 

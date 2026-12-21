@@ -23,6 +23,7 @@ Install Core first, then enable only the companion modules you want. Every modul
   - Training & quests: Train All, quest log collapse on the map, difficulty-colored quest levels, optional auto-accept/turn-in and related helpers
   - Social & group: default role, whisper-keyword invites, friend/guild auto-accept, stranger invite/duel blocking, battleground auto-release
   - Interface & combat: hide Blizzard party/raid frames, class-colored name backgrounds, durability readout, auto-stand/dismount, easy destroy, error-text hiding, mount/train emote muting
+  - Minimap buttons: collect addon minimap icons into one movable X button, with layout, scale, auto-close, include/ignore, and slash commands
 - **Minimap / compartment access** — Left-click opens settings; right-click toggles frame unlock
 
 ## Slash Commands
@@ -35,6 +36,7 @@ Primary command: `/xius` (aliases: `/xiuscore`, `/xc`)
 | `/xius unlock` | Unlock registered Xius frames for dragging |
 | `/xius lock` | Lock all frames |
 | `/xius gold` | Print the account gold breakdown |
+| `/xius buttons` | Open minimap button collector options. `/xiusbuttons help` lists collector commands |
 | `/xius <module>` | Jump straight to a module page (examples: `qol`, `tooltip`, `usage`, `class`, `gear`, `threat`, `xxp`, `xmark`, `xdead`, `xkill`, `xspell`, `xgfx`, `xbug`) |
 
 Left-click the minimap icon to open settings. Right-click to unlock frames. Drag the icon to reposition it.
@@ -55,7 +57,7 @@ Optional companion modules (install only what you need):
 | [Xius Max Graphics](https://github.com/XiusTV/XiusMaxGFX) | `/xgfx` | Graphics presets and sparkles |
 | [Xius Spell Upgrade](https://github.com/XiusTV/XiusSpellUpgrade) | `/xspell` | Action-bar spell rank upgrades |
 | [Xius Threat Meter](https://github.com/XiusTV/XiusThreatMeter) | `/xthreat` | Group threat meter |
-| [Xius Tooltip](https://www.curseforge.com/wow/addons/xius-tooltip) | `/xtt` | Unit & item tooltips, GearScore, talents, and bars |
+| [Xius Tooltip](https://www.curseforge.com/wow/addons/xius-tooltip) | `/xtt` | Unit & item tooltips, Gear Rating, talents, and bars |
 | [Xius XP/Rep Tracker](https://github.com/XiusTV/XiusXPTracker) | `/xxp` | XP, reputation, and session HUD |
 
 ## Compatibility
@@ -64,7 +66,7 @@ Built for **WoW Forever**.
 
 ## More from Xius
 
-- **[Xius Tooltip](https://www.curseforge.com/wow/addons/xius-tooltip):** Classic unit and item tooltips with GearScore, class borders, and docked bars.
+- **[Xius Tooltip](https://www.curseforge.com/wow/addons/xius-tooltip):** Classic unit and item tooltips with Gear Rating, class borders, and docked bars.
 - **[Xius Threat Meter](https://www.curseforge.com/wow/addons/xius-threat-meter):** Lightweight aggro tracking.
 - **[Xius XP & Rep Tracker](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker):** Session progress monitoring.
 - **[Xius Marks Bar](https://www.curseforge.com/wow/addons/xius-marks-bar):** Compact raid marking.

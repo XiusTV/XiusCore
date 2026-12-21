@@ -56,6 +56,7 @@ Lib:RegisterModule({
         { id = "automation", text = "PvP & Automation" },
         { id = "social", text = "Social & Group" },
         { id = "interface", text = "Interface & Combat" },
+        { id = "minimap", text = "Minimap Buttons" },
     },
     getDB = function()
         return QoLDB()
@@ -336,6 +337,155 @@ Lib:RegisterModule({
                     QOL:ClearChatHistory()
                 end
             end, "Wipes the stored chat history for every chat window. Live chat is not cleared.")
+        elseif activeTab == "minimap" then
+            local MB = XiusUI.modules and XiusUI.modules.MinimapButtons
+            local function CollectorDB()
+                if MB and MB.GetDB then
+                    return MB:GetDB()
+                end
+                local root = QoLDB()
+                if type(root.minimapButtons) ~= "table" then
+                    root.minimapButtons = {}
+                end
+                return root.minimapButtons
+            end
+            local function ApplyCollector()
+                if MB and MB.Apply then
+                    MB:Apply()
+                elseif QOL and QOL.Apply then
+                    QOL:Apply()
+                end
+            end
+            api:AddSection("Minimap button collector")
+            api:AddNote(function()
+                if MB and MB.StatusText then
+                    return MB:StatusText()
+                end
+                return "Collects addon minimap buttons into one X button."
+            end)
+            api:AddCheckbox("Collect minimap buttons", function()
+                return CollectorDB().enabled ~= false
+            end, function(value)
+                CollectorDB().enabled = value and true or false
+                ApplyCollector()
+            end, "Gathers addon minimap icons into one movable X button.")
+            api:AddDropdown("Growth layout", {
+                { value = "leftdown", text = "Left > Down" },
+                { value = "leftup", text = "Left > Up" },
+                { value = "downleft", text = "Down > Left" },
+                { value = "downright", text = "Down > Right" },
+                { value = "rightdown", text = "Right > Down" },
+                { value = "rightup", text = "Right > Up" },
+                { value = "upleft", text = "Up > Left" },
+                { value = "upright", text = "Up > Right" },
+            }, function()
+                return CollectorDB().direction or "leftdown"
+            end, function(value)
+                CollectorDB().direction = value
+                ApplyCollector()
+            end, "Sets the direction the collected buttons attach to the X button.")
+            api:AddSlider("Buttons per row", 1, 50, 1, function()
+                return CollectorDB().buttonsPerRow or 5
+            end, function(value)
+                CollectorDB().buttonsPerRow = value
+                ApplyCollector()
+            end, "How many buttons sit in one row or column at most.")
+            api:AddSlider("Scale of the main button", 1, 50, 1, function()
+                return CollectorDB().scale or 10
+            end, function(value)
+                CollectorDB().scale = value
+                ApplyCollector()
+            end, "Scale of the X collector button. 10 is normal size.")
+            api:AddSlider("Scale of the collected buttons", 1, 50, 1, function()
+                return CollectorDB().buttonScale or 10
+            end, function(value)
+                CollectorDB().buttonScale = value
+                ApplyCollector()
+            end, "Scale of the buttons inside the tray. 10 is normal size.")
+            api:AddCheckbox("Auto-close button container", function()
+                return CollectorDB().autoClose and true or false
+            end, function(value)
+                CollectorDB().autoClose = value and true or false
+                ApplyCollector()
+            end, "Automatically closes the button tray when it is no longer being hovered.")
+            if _G.AddonCompartmentFrame then
+                api:AddCheckbox("Hide addon compartment frame", function()
+                    return CollectorDB().hidecompartment and true or false
+                end, function(value)
+                    CollectorDB().hidecompartment = value and true or false
+                    ApplyCollector()
+                end, "Hides the Blizzard addon compartment button.")
+            end
+            api:AddCheckbox("Hide X icon on main button", function()
+                return CollectorDB().hideLogo and true or false
+            end, function(value)
+                CollectorDB().hideLogo = value and true or false
+                ApplyCollector()
+            end, "Hides the X icon on the collector button.")
+            api:AddButton("Reset position", function()
+                if MB and MB.ResetPosition then
+                    MB:ResetPosition()
+                else
+                    CollectorDB().position = nil
+                    ApplyCollector()
+                end
+            end)
+            api:AddSection("Include or ignore a button")
+            api:AddEditBox("Button name", function()
+                if MB and MB.GetDraftName then
+                    return MB:GetDraftName()
+                end
+                return ""
+            end, function(value)
+                if MB and MB.SetDraftName then
+                    MB:SetDraftName(value)
+                end
+            end, "Type a minimap button frame name, then Include or Ignore it.")
+            api:AddButtonGroup({
+                {
+                    text = "Include",
+                    width = 120,
+                    onClick = function()
+                        if MB and MB.IncludeButton then
+                            MB:IncludeButton(MB.GetDraftName and MB:GetDraftName() or "")
+                        end
+                    end,
+                },
+                {
+                    text = "Ignore",
+                    width = 120,
+                    onClick = function()
+                        if MB and MB.IgnoreButton then
+                            MB:IgnoreButton(MB.GetDraftName and MB:GetDraftName() or "")
+                        end
+                    end,
+                },
+            })
+            api:AddButtonGroup({
+                {
+                    text = "Include all ignored",
+                    width = 160,
+                    onClick = function()
+                        if MB and MB.IncludeAll then
+                            MB:IncludeAll()
+                        end
+                    end,
+                },
+                {
+                    text = "Clear manual includes",
+                    width = 170,
+                    onClick = function()
+                        if MB and MB.IgnoreAllManual then
+                            MB:IgnoreAllManual()
+                        end
+                    end,
+                },
+            })
+            api:AddButtonRow("Collected buttons", "List in chat", function()
+                if MB and MB.ListButtons then
+                    MB:ListButtons()
+                end
+            end, "Prints collected, manually included, and ignored button names. Slash: /xius buttons help")
         end
     end,
 })
@@ -391,7 +541,7 @@ Lib:RegisterModule({
             return Flag("enabled", false)
         end, function(value)
             SetDruidMana("enabled", value)
-        end, "Mana bar under the player frame in cat, bear, or boomkin. Disable MiniDruidMana if both are installed.")
+        end, "Mana bar under the player frame in cat, bear, or boomkin.")
         api:AddCheckbox("Always show text", function()
             return Flag("alwaysShowText", false)
         end, function(value)
@@ -542,78 +692,5 @@ Lib:RegisterModule({
                 },
             })
         end
-    end,
-})
-
-Lib:RegisterModule({
-    id = "LayerSwap",
-    title = "Layer Swap",
-    menuTitle = "Layer Swap",
-    group = "Utilities & System",
-    order = 80,
-    hidePageTitle = true,
-    isInstalled = function()
-        return _G.XiusLayerSwap ~= nil or (XiusUI.ModuleInstalled and XiusUI:ModuleInstalled("LayerSwap"))
-    end,
-    onResetDefaults = function()
-        local api = _G.XiusLayerSwap
-        if api and api.resetDefaults then
-            api.resetDefaults()
-        end
-    end,
-    buildContent = function(_, api)
-        local layer = _G.XiusLayerSwap
-        if not layer then
-            api:AddNote("Enable XiusLayer to configure layer swapping and hosting.")
-            return
-        end
-        api:AddSection("Hosting")
-        api:AddCheckbox("Host swaps for others", layer.isHosting, layer.setHosting, "Invite players who ask for a layer while you are alone.")
-        api:AddCheckbox("Pause hosting in combat", layer.getCombatPause, layer.setCombatPause, "Stop inviting while you are in combat.")
-        if layer.isForever and layer.isForever() then
-            api:AddCheckbox("Skip askers near you", layer.getSkipNear, layer.setSkipNear, "Do not invite players asking from nearby.")
-            api:AddSlider("Nearby distance (yards)", 50, 200, 10, layer.getSkipNearYards, layer.setSkipNearYards)
-        end
-
-        api:AddSection("Swapping")
-        if layer.isForever and layer.isForever() then
-            api:AddCheckbox("Only new layers", layer.getNewOnly, layer.setNewOnly, "Skip layers you were on in this zone in the last hour.")
-            api:AddCheckbox("Auto leave host group", layer.getAutoLeave, layer.setAutoLeave, "Leave the host's group a few seconds after swapping.")
-            if layer.getPhaseTimeout and layer.setPhaseTimeout then
-                api:AddSlider("Phase arrow wait (sec)", 5, 60, 1, layer.getPhaseTimeout, layer.setPhaseTimeout)
-            end
-        end
-        api:AddCheckbox("Read layer automatically", layer.getSelfRead, layer.setSelfRead, "Nameplate reads stay guarded. On 1.60.1, hops use host rotation instead of a layer id.")
-
-        api:AddSection("Appearance & Windows")
-        api:AddCheckbox("Show mini bar", layer.getMiniShown, layer.setMiniShown, "Show the compact floating layer micro-bar.")
-        api:AddCheckbox("Show window border", layer.getPanelEdges, layer.setPanelEdges, "Show the border around the Layer Swap panel.")
-        api:AddSlider("Panel background opacity (%)", 0, 100, 1, layer.getPanelBackground, layer.setPanelBackground)
-        api:AddSlider("Mini bar background opacity (%)", 0, 100, 1, layer.getMiniBackground, layer.setMiniBackground)
-
-        api:AddSection("Actions")
-        api:AddButtonGroup({
-            {
-                text = "Open Panel",
-                width = 120,
-                onClick = function()
-                    if layer.openPanel then
-                        layer.openPanel()
-                    end
-                end,
-            },
-            {
-                text = "Reset Defaults",
-                width = 130,
-                onClick = function()
-                    if layer.resetDefaults then
-                        layer.resetDefaults()
-                    end
-                    if Lib.RefreshPage then
-                        Lib:RefreshPage()
-                    end
-                end,
-            },
-        })
     end,
 })

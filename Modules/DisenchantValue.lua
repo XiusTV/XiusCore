@@ -372,67 +372,15 @@ function DE.GetAuctionPrice(itemID)
         return nil
     end
 
-    -- 1. Primary auction scanner API v1
-    local at = _G.Auctionator
-    if type(at) == "table" and not DE.IsSecretTable(at) then
-        local api = at.API
-        local v1 = type(api) == "table" and not DE.IsSecretTable(api) and api.v1
-        if type(v1) == "table" and not DE.IsSecretTable(v1) and type(v1.GetAuctionPriceByItemID) == "function" then
-            local ok, raw = pcall(v1.GetAuctionPriceByItemID, "XiusCore", itemID)
-            local price = ok and ValidPrice(raw)
-            if price then
-                return price
-            end
-        end
+    local info = GetFullItemInfo and GetFullItemInfo(itemID) or nil
+    local sell = info and ValidPrice(info.sellPrice)
+    if sell then
+        return sell
     end
 
-    -- 2. Custom market source API
-    local tsm = _G.TSM_API
-    if type(tsm) == "table" and not DE.IsSecretTable(tsm) and type(tsm.GetCustomPriceValue) == "function" then
-        local key = "i:" .. itemID
-        local okMin, rawMin = pcall(tsm.GetCustomPriceValue, "dbminbuyout", key)
-        local price = okMin and ValidPrice(rawMin)
-        if price then
-            return price
-        end
-        local okMkt, rawMkt = pcall(tsm.GetCustomPriceValue, "dbmarket", key)
-        price = okMkt and ValidPrice(rawMkt)
-        if price then
-            return price
-        end
-    end
-
-    -- 3. Market value scanner API
-    local auc = _G.AucAdvanced
-    if type(auc) == "table" and not DE.IsSecretTable(auc) then
-        local api = auc.API
-        if type(api) == "table" and not DE.IsSecretTable(api) and type(api.GetMarketValue) == "function" then
-            local matInfo = GetFullItemInfo(itemID)
-            local itemArg = (matInfo and matInfo.link) or ("item:" .. itemID)
-            local ok, raw = pcall(api.GetMarketValue, itemArg)
-            local price = ok and ValidPrice(raw)
-            if price then
-                return price
-            end
-        end
-    end
-
-    -- 4. History cache lookup
-    local aux = _G.aux
-    if type(aux) == "table" and not DE.IsSecretTable(aux) then
-        local hist = aux.history
-        if type(hist) == "table" and not DE.IsSecretTable(hist) and type(hist.value) == "function" then
-            local ok, raw = pcall(hist.value, itemID .. ":0")
-            local price = ok and ValidPrice(raw)
-            if price then
-                return price
-            end
-        end
-    end
-    local auxFrame = _G.aux_frame
-    if type(auxFrame) == "table" and not DE.IsSecretTable(auxFrame) and type(auxFrame.GetPrice) == "function" then
-        local ok, raw = pcall(auxFrame.GetPrice, auxFrame, itemID)
-        local price = ok and ValidPrice(raw)
+    if C_Item and C_Item.GetItemInfo then
+        local ok, _, _, _, _, _, _, _, _, _, _, vendorPrice = pcall(C_Item.GetItemInfo, itemID)
+        local price = ok and ValidPrice(vendorPrice)
         if price then
             return price
         end
