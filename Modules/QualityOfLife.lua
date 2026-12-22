@@ -28,6 +28,7 @@ local tonumber = tonumber
 local select = select
 local pcall = pcall
 local floor = math.floor
+local min = math.min
 local max = math.max
 local format = string.format
 local lower = string.lower
@@ -50,6 +51,7 @@ function H.Secrets()
     end
 end
 
+---@secret-guard value is-secret
 function H.Hidden(value)
     local svc = H.Secrets()
     if svc then
@@ -2420,8 +2422,9 @@ function H.ApplyGroupFrames()
         if frame then
             H.HookGroupFrame(frame)
             if hide then
-                -- Alpha-only hiding avoids RegisterStateDriver/Hide/EnableMouse taint
-                -- on protected Blizzard party/raid frames during combat roster updates.
+                if RegisterStateDriver then
+                    pcall(RegisterStateDriver, frame, "visibility", "hide")
+                end
                 pcall(frame.SetAlpha, frame, 0)
                 State.groupFramesArmed = true
             else
@@ -2493,6 +2496,96 @@ function H.SafeLine(line)
     return line, false
 end
 
+function H.RGBToHex(r, g, b)
+    r = tonumber(r) or 1
+    g = tonumber(g) or 1
+    b = tonumber(b) or 1
+    if r <= 1 and g <= 1 and b <= 1 then
+        r = floor(max(0, min(1, r)) * 255 + 0.5)
+        g = floor(max(0, min(1, g)) * 255 + 0.5)
+        b = floor(max(0, min(1, b)) * 255 + 0.5)
+    else
+        r = floor(max(0, min(255, r)) + 0.5)
+        g = floor(max(0, min(255, g)) + 0.5)
+        b = floor(max(0, min(255, b)) + 0.5)
+    end
+    return format("%02x%02x%02x", r, g, b)
+end
+
+function H.GetChatUrlColorCode()
+    local db = H.DB()
+    local c = db and db.chatUrlColor
+    if type(c) == "table" and type(c.r) == "number" and type(c.g) == "number" and type(c.b) == "number" then
+        return "|cff" .. H.RGBToHex(c.r, c.g, c.b)
+    end
+    return "|cff00adff"
+end
+
+function H.GetChatCopyMaxLines()
+    local db = H.DB()
+    local n = db and tonumber(db.chatCopyMaxLines) or 500
+    if n < 50 then
+        n = 50
+    elseif n > 1000 then
+        n = 1000
+    end
+    return floor(n + 0.5)
+end
+
+-- Resolves Battle.net whisper escape tokens into [BattleTag]: so EditBox:Insert works.
+function H.ResolveBnetWhisper(id, msg)
+    id = tonumber(id)
+    if not id or type(BNGetNumFriends) ~= "function" then
+        return msg
+    end
+    local okN, total = pcall(BNGetNumFriends)
+    total = okN and H.PlainNumber(total) or 0
+    for idx = 1, total do
+        local presenceID, tag
+        if C_BattleNet and C_BattleNet.GetFriendAccountInfo then
+            local okI, info = pcall(C_BattleNet.GetFriendAccountInfo, idx)
+            if okI and type(info) == "table" and not H.Hidden(info) then
+                presenceID = H.PlainNumber(info.bnetAccountID)
+                tag = H.PlainString(info.battleTag)
+            end
+        elseif type(BNGetFriendInfo) == "function" then
+            local okI, pID, _, bTag = pcall(BNGetFriendInfo, idx)
+            if okI then
+                presenceID = H.PlainNumber(pID)
+                tag = H.PlainString(bTag)
+            end
+        end
+        if tag and presenceID and id == presenceID then
+            local shortTag = tag:match("^([^#]+)") or tag
+            return (gsub(msg, "|HBNplayer:.-:BN_WHISPER:.-|h.-|h", "[" .. shortTag .. "]"))
+        end
+    end
+    return msg
+end
+
+-- Cleans escape sequences that break EditBox selection alignment while keeping chat colors.
+function H.CleanChatLineForCopy(text)
+    if type(text) ~= "string" then
+        return ""
+    end
+    text = gsub(text, "(%d+) |4([^:;]+):([^;]+);", function(num, singular, plural)
+        if tonumber(num) == 1 then
+            return num .. " " .. singular
+        end
+        return num .. " " .. plural
+    end)
+    text = gsub(text, "|T.-|t", "")
+    text = gsub(text, "|A.-|a", "")
+    if text:find("k:%d+:%d+:BN_WHISPER:") then
+        local presenceID = text:match("k:(%d+):%d+:BN_WHISPER:")
+        if presenceID then
+            text = H.ResolveBnetWhisper(presenceID, text)
+        end
+    end
+    text = gsub(text, "|n", "\n")
+    return text
+end
+
 function H.StripChatEscapes(text)
     text = gsub(text, "|cn[^:|]+:", "")
     text = gsub(text, "|c%x%x%x%x%x%x%x%x", "")
@@ -2506,13 +2599,14 @@ function H.StripChatEscapes(text)
     return text
 end
 
--- Reads every readable line from a chat frame. Secret lines are skipped and counted.
-function H.ReadChatLines(frame)
+-- Reads the last N readable lines from a chat frame with channel colors preserved.
+function H.ReadChatLines(frame, maxLines)
     local lines = {}
     local skipped = 0
     if not frame then
         return lines, skipped
     end
+    local cap = maxLines or H.GetChatCopyMaxLines()
     local count
     if frame.GetNumMessages then
         local ok, n = pcall(frame.GetNumMessages, frame)
@@ -2520,12 +2614,30 @@ function H.ReadChatLines(frame)
             count = H.PlainNumber(n)
         end
     end
-    if count and frame.GetMessageInfo then
-        for i = 1, count do
-            local ok, text = pcall(frame.GetMessageInfo, frame, i)
+    if count and count > 0 and frame.GetMessageInfo then
+        local startLine = count - cap + 1
+        if startLine < 1 then
+            startLine = 1
+        end
+        for i = startLine, count do
+            local ok, text, r, g, b, chatTypeID = pcall(frame.GetMessageInfo, frame, i)
             if ok then
                 local line, secret = H.SafeLine(text)
                 if line and line ~= "" then
+                    line = H.CleanChatLineForCopy(line)
+                    local pr = H.PlainNumber(r)
+                    local pg = H.PlainNumber(g)
+                    local pb = H.PlainNumber(b)
+                    local pt = H.PlainNumber(chatTypeID)
+                    if pr and pg and pb and pt then
+                        local colorCode = "|cff" .. H.RGBToHex(pr, pg, pb)
+                        line = colorCode .. gsub(line, "|r", "|r" .. colorCode) .. "|r"
+                    elseif line:find("Guild Message of the Day: ", 1, true) and _G.ChatTypeInfo and _G.ChatTypeInfo.GUILD then
+                        local gi = _G.ChatTypeInfo.GUILD
+                        if type(gi.r) == "number" and type(gi.g) == "number" and type(gi.b) == "number" then
+                            line = "|cff" .. H.RGBToHex(gi.r, gi.g, gi.b) .. line .. "|r"
+                        end
+                    end
                     lines[#lines + 1] = line
                 elseif secret then
                     skipped = skipped + 1
@@ -2541,7 +2653,7 @@ function H.ReadChatLines(frame)
             local text = type(info) == "table" and info.message or nil
             local line, secret = H.SafeLine(text)
             if line and line ~= "" then
-                lines[#lines + 1] = line
+                lines[#lines + 1] = H.CleanChatLineForCopy(line)
             elseif secret then
                 skipped = skipped + 1
             end
@@ -2611,45 +2723,116 @@ function H.MakeCopyButton(chatFrame)
     local bg = Data.CHAT_BG
     local btn = CreateFrame("Button", nil, chatFrame)
     btn:SetSize(18, 18)
-    btn:SetPoint("TOPRIGHT", chatFrame, "TOPRIGHT", -4, -4)
+    btn:SetPoint("BOTTOMRIGHT", chatFrame, "BOTTOMRIGHT", -2, -3)
     btn:SetFrameLevel((chatFrame:GetFrameLevel() or 1) + 8)
     btn:RegisterForClicks("LeftButtonUp")
     local back = btn:CreateTexture(nil, "BACKGROUND")
     back:SetAllPoints(btn)
-    back:SetColorTexture(bg[1], bg[2], bg[3], 0.95)
+    back:SetColorTexture(bg[1], bg[2], bg[3], 0.92)
     H.AddBorder(btn, gold, 0.9, 1)
     H.BuildCopyIcon(btn)
     local glow = btn:CreateTexture(nil, "HIGHLIGHT")
     glow:SetAllPoints(btn)
-    glow:SetColorTexture(gold[1], gold[2], gold[3], 0.16)
-    btn:SetAlpha(0.35)
+    glow:SetColorTexture(gold[1], gold[2], gold[3], 0.2)
+    btn:Hide()
+
+    local function ShowBtn()
+        if H.On("chatCopyButton") then
+            btn:Show()
+        end
+    end
+    local function HideBtn()
+        if not btn:IsMouseOver() and not chatFrame:IsMouseOver() then
+            btn:Hide()
+        end
+    end
+    if chatFrame.HookScript then
+        chatFrame:HookScript("OnEnter", ShowBtn)
+        chatFrame:HookScript("OnLeave", HideBtn)
+    end
+    if chatFrame.ScrollToBottomButton and chatFrame.ScrollToBottomButton.HookScript then
+        chatFrame.ScrollToBottomButton:HookScript("OnEnter", ShowBtn)
+        chatFrame.ScrollToBottomButton:HookScript("OnLeave", HideBtn)
+    end
+
     btn:SetScript("OnEnter", function(self)
-        self:SetAlpha(1)
+        if H.On("chatCopyButton") then
+            self:Show()
+        end
         if GameTooltip then
-            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText("Copy Chat", gold[1], gold[2], gold[3])
             GameTooltip:Show()
         end
     end)
     btn:SetScript("OnLeave", function(self)
-        self:SetAlpha(0.35)
         if GameTooltip and GameTooltip:GetOwner() == self then
             GameTooltip:Hide()
         end
+        HideBtn()
     end)
     btn:SetScript("OnClick", function()
-        H.OpenChatCopy(chatFrame)
+        if State.chatCopy and State.chatCopy:IsShown() and State.chatCopy._sourceFrame == chatFrame then
+            State.chatCopy:Hide()
+        else
+            H.OpenChatCopy(chatFrame)
+        end
     end)
     return btn
+end
+
+function H.ApplyCopyFont(editBox, chatFrame)
+    if not editBox or not editBox.SetFont then
+        return
+    end
+    local fontPath, fontSize, fontFlags
+    local src = chatFrame or _G.DEFAULT_CHAT_FRAME or _G.ChatFrame1
+    if src and src.GetFont then
+        local ok, p, s, fl = pcall(src.GetFont, src)
+        if ok and type(p) == "string" and p ~= "" and type(s) == "number" and s > 0 then
+            fontPath, fontSize, fontFlags = p, s, (type(fl) == "string" and fl or "")
+        end
+    end
+    if not fontPath and _G.ChatFontNormal and _G.ChatFontNormal.GetFont then
+        local ok, p, s, fl = pcall(_G.ChatFontNormal.GetFont, _G.ChatFontNormal)
+        if ok and type(p) == "string" and p ~= "" and type(s) == "number" and s > 0 then
+            fontPath, fontSize, fontFlags = p, s, (type(fl) == "string" and fl or "")
+        end
+    end
+    fontPath = fontPath or "Fonts\\FRIZQT__.TTF"
+    fontSize = max(13, floor((fontSize or 14) + 0.5))
+    fontFlags = fontFlags or ""
+    -- Toggle size by 1pt so the EditBox recalculates line metrics cleanly.
+    pcall(editBox.SetFont, editBox, fontPath, max(10, fontSize - 1), fontFlags)
+    pcall(editBox.SetFont, editBox, fontPath, fontSize, fontFlags)
+    if editBox.SetShadowOffset then
+        editBox:SetShadowOffset(1, -1)
+    end
+    if editBox.SetShadowColor then
+        editBox:SetShadowColor(0, 0, 0, 1)
+    end
 end
 
 function H.EnsureChatCopyFrame()
     if State.chatCopy then
         return State.chatCopy
     end
-    local gold = Data.CHAT_GOLD
-    local bg = Data.CHAT_BG
-    local f = CreateFrame("Frame", "XiusCoreChatCopyFrame", UIParent)
+    local f
+    local nativeOk = pcall(function()
+        f = CreateFrame("Frame", "XiusCoreChatCopyFrame", UIParent, "BasicFrameTemplateWithInset")
+    end)
+    if not nativeOk or not f then
+        f = CreateFrame("Frame", "XiusCoreChatCopyFrame", UIParent)
+        local bg = Data.CHAT_BG
+        local gold = Data.CHAT_GOLD
+        local back = f:CreateTexture(nil, "BACKGROUND")
+        back:SetAllPoints(f)
+        back:SetColorTexture(bg[1], bg[2], bg[3], 0.96)
+        H.AddBorder(f, gold, 1, 1)
+        local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+        close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
+        f.CloseButton = close
+    end
     f:SetSize(640, 400)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     f:SetFrameStrata("DIALOG")
@@ -2658,63 +2841,49 @@ function H.EnsureChatCopyFrame()
     f:SetResizable(true)
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function(self)
+        self:StartMoving()
+    end)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+    end)
     if f.SetResizeBounds then
-        pcall(f.SetResizeBounds, f, 360, 220, 1600, 1100)
+        pcall(f.SetResizeBounds, f, 380, 108, 1600, 1100)
     elseif f.SetMinResize then
-        pcall(f.SetMinResize, f, 360, 220)
+        pcall(f.SetMinResize, f, 380, 108)
     end
-    local back = f:CreateTexture(nil, "BACKGROUND")
-    back:SetAllPoints(f)
-    back:SetColorTexture(bg[1], bg[2], bg[3], 0.97)
-    H.AddBorder(f, gold, 1, 1)
 
-    local bar = CreateFrame("Frame", nil, f)
-    bar:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
-    bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
-    bar:SetHeight(26)
-    bar:EnableMouse(true)
-    bar:RegisterForDrag("LeftButton")
-    bar:SetScript("OnDragStart", function()
-        f:StartMoving()
-    end)
-    bar:SetScript("OnDragStop", function()
-        f:StopMovingOrSizing()
-    end)
-    f.title = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    f.title:SetPoint("LEFT", bar, "LEFT", 10, 0)
-    f.title:SetTextColor(gold[1], gold[2], gold[3], 1)
-    f.title:SetText("Chat Copy")
+    local title = f.TitleText
+    if not title then
+        title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        title:SetPoint("TOP", f, "TOP", 0, -5)
+    end
+    title:SetText("Chat Copy")
+    f.title = title
 
-    local close = CreateFrame("Button", nil, f)
-    close:SetSize(18, 18)
-    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -5)
-    close:SetFrameLevel(bar:GetFrameLevel() + 2)
-    local closeBg = close:CreateTexture(nil, "BACKGROUND")
-    closeBg:SetAllPoints(close)
-    closeBg:SetColorTexture(bg[1], bg[2], bg[3], 1)
-    H.AddBorder(close, gold, 0.9, 1)
-    local closeText = close:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    closeText:SetPoint("CENTER", close, "CENTER", 0, 0)
-    closeText:SetTextColor(gold[1], gold[2], gold[3], 1)
-    closeText:SetText("X")
-    local closeGlow = close:CreateTexture(nil, "HIGHLIGHT")
-    closeGlow:SetAllPoints(close)
-    closeGlow:SetColorTexture(gold[1], gold[2], gold[3], 0.18)
-    close:SetScript("OnClick", function()
-        f:Hide()
-    end)
+    if f.Inset then
+        f.Inset:ClearAllPoints()
+        f.Inset:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -28)
+        f.Inset:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 32)
+        local well = f.Inset:CreateTexture(nil, "BACKGROUND", nil, 1)
+        well:SetPoint("TOPLEFT", f.Inset, "TOPLEFT", 3, -3)
+        well:SetPoint("BOTTOMRIGHT", f.Inset, "BOTTOMRIGHT", -3, 3)
+        well:SetColorTexture(0.03, 0.035, 0.045, 0.85)
+    else
+        local well = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+        well:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -28)
+        well:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 32)
+        well:SetColorTexture(0.03, 0.035, 0.045, 0.9)
+    end
 
-    local well = f:CreateTexture(nil, "BACKGROUND", nil, 1)
-    well:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -32)
-    well:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 26)
-    well:SetColorTexture(0.05, 0.055, 0.07, 1)
-
+    local scrollParent = f.Inset or f
     local scroll
     local scrollOk = pcall(function()
-        scroll = CreateFrame("ScrollFrame", "XiusCoreChatCopyScroll", f, "UIPanelScrollFrameTemplate")
+        scroll = CreateFrame("ScrollFrame", "XiusCoreChatCopyScroll", scrollParent, "UIPanelScrollFrameTemplate")
     end)
     if not scrollOk or not scroll then
-        scroll = CreateFrame("ScrollFrame", nil, f)
+        scroll = CreateFrame("ScrollFrame", nil, scrollParent)
         scroll:EnableMouseWheel(true)
         scroll:SetScript("OnMouseWheel", function(self, delta)
             local range = self:GetVerticalScrollRange()
@@ -2727,19 +2896,24 @@ function H.EnsureChatCopyFrame()
             self:SetVerticalScroll(pos)
         end)
     end
-    scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -36)
-    scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -30, 30)
+    if f.Inset then
+        scroll:SetPoint("TOPLEFT", f.Inset, "TOPLEFT", 8, -6)
+        scroll:SetPoint("BOTTOMRIGHT", f.Inset, "BOTTOMRIGHT", -28, 6)
+    else
+        scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -34)
+        scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -30, 36)
+    end
 
     local eb = CreateFrame("EditBox", nil, scroll)
     eb:SetMultiLine(true)
     eb:SetAutoFocus(false)
     eb:SetFontObject(_G.ChatFontNormal or _G.GameFontHighlight)
     eb:SetTextInsets(4, 4, 4, 4)
-    eb:SetWidth(590)
+    eb:SetWidth(580)
     scroll:SetScrollChild(eb)
     scroll:SetScript("OnSizeChanged", function(_, width)
         if type(width) == "number" then
-            eb:SetWidth(max(60, width - 4))
+            eb:SetWidth(max(60, width - 6))
         end
     end)
     eb:SetScript("OnEscapePressed", function(self)
@@ -2765,12 +2939,31 @@ function H.EnsureChatCopyFrame()
     end)
 
     f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    f.hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 8)
-    f.hint:SetText("Ctrl+C to copy. Esc to close.")
+    f.hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 10)
+    f.hint:SetText("Highlight text and press Ctrl+C to copy. Esc to close.")
+
+    local selectAll = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    selectAll:SetSize(78, 22)
+    selectAll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -104, 5)
+    selectAll:SetText("Select All")
+    selectAll:SetScript("OnClick", function()
+        eb:SetFocus()
+        eb:HighlightText()
+    end)
+    f.selectAllBtn = selectAll
+
+    local closeBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    closeBtn:SetSize(72, 22)
+    closeBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -26, 5)
+    closeBtn:SetText("Close")
+    closeBtn:SetScript("OnClick", function()
+        f:Hide()
+    end)
+    f.closeBottomBtn = closeBtn
 
     local grip = CreateFrame("Button", nil, f)
     grip:SetSize(16, 16)
-    grip:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -3, 3)
+    grip:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -4, 4)
     grip:SetFrameLevel(f:GetFrameLevel() + 6)
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
@@ -2781,9 +2974,11 @@ function H.EnsureChatCopyFrame()
     grip:SetScript("OnMouseUp", function()
         f:StopMovingOrSizing()
     end)
+    f.grip = grip
 
     f:SetScript("OnHide", function()
         eb:ClearFocus()
+        f._sourceFrame = nil
     end)
     f.scroll = scroll
     f.edit = eb
@@ -2804,20 +2999,38 @@ function H.EnsureChatCopyFrame()
     return f
 end
 
+function H.OpenUrlCopy(url)
+    url = H.PlainString(url)
+    if not url or url == "" then
+        return
+    end
+    local f = H.EnsureChatCopyFrame()
+    f._sourceFrame = nil
+    f:SetSize(460, 114)
+    f.title:SetText("Copy URL")
+    f.hint:SetText("Press Ctrl+C to copy. Esc to close.")
+    if f.selectAllBtn then
+        f.selectAllBtn:Hide()
+    end
+    f:Show()
+    f:Raise()
+    H.ApplyCopyFont(f.edit, _G.DEFAULT_CHAT_FRAME)
+    f.edit:SetWidth(max(120, (f:GetWidth() or 460) - 56))
+    f.edit:SetText(url)
+    f.edit:HighlightText()
+    f.edit:SetFocus()
+end
+
 function H.OpenChatCopy(chatFrame)
     if not chatFrame then
         return
     end
     local f = H.EnsureChatCopyFrame()
-    local lines, skipped = H.ReadChatLines(chatFrame)
-    local out = {}
-    for i = 1, #lines do
-        out[#out + 1] = H.StripChatEscapes(lines[i])
+    f._sourceFrame = chatFrame
+    if (f:GetHeight() or 0) < 220 then
+        f:SetSize(640, 400)
     end
-    local text = table.concat(out, "\n")
-    if text == "" then
-        text = "(No readable chat lines in this window.)"
-    end
+    local lines, skipped = H.ReadChatLines(chatFrame, H.GetChatCopyMaxLines())
     local label = "Chat"
     if GetChatWindowInfo and chatFrame.GetID then
         local ok, name = pcall(GetChatWindowInfo, chatFrame:GetID())
@@ -2828,15 +3041,24 @@ function H.OpenChatCopy(chatFrame)
     end
     f.title:SetText("Chat Copy - " .. label)
     if skipped > 0 then
-        f.hint:SetText(format("Ctrl+C to copy. Esc to close. %d protected line(s) were hidden by the game.", skipped))
+        f.hint:SetText(format("Highlight text + Ctrl+C. %d protected line(s) skipped.", skipped))
     else
-        f.hint:SetText("Ctrl+C to copy. Esc to close.")
+        f.hint:SetText("Highlight text and press Ctrl+C to copy. Esc to close.")
+    end
+    if f.selectAllBtn then
+        f.selectAllBtn:Show()
     end
     f:Show()
     f:Raise()
-    f.edit:SetText(text)
-    f.edit:SetFocus()
-    f.edit:HighlightText()
+    H.ApplyCopyFont(f.edit, chatFrame)
+    f.edit:SetWidth(max(120, (f:GetWidth() or 640) - 56))
+    f.edit:SetText("")
+    if #lines == 0 then
+        f.edit:Insert("(No readable chat lines in this window.)")
+    else
+        f.edit:Insert(table.concat(lines, "\n"))
+    end
+    f.edit:SetCursorPosition(#f.edit:GetText())
     if C_Timer and C_Timer.After then
         C_Timer.After(0.05, function()
             if f:IsShown() then
@@ -2849,25 +3071,169 @@ function H.OpenChatCopy(chatFrame)
     end
 end
 
+function H.EnsureChatButtonForFrame(frame)
+    if not frame or not frame.CreateTexture or not frame.GetID then
+        return
+    end
+    local id = H.PlainNumber(frame:GetID())
+    if not id or id < 1 then
+        return
+    end
+    local want = H.On("chatCopyButton")
+    local btn = State.chatCopyButtons[id]
+    if want and not btn then
+        btn = H.MakeCopyButton(frame)
+        State.chatCopyButtons[id] = btn
+    end
+    if btn and not want then
+        btn:Hide()
+    end
+end
+
 function H.SyncChatCopyButtons()
     local want = H.On("chatCopyButton")
     for i = 1, H.ChatWindowCount() do
         local frame = _G["ChatFrame" .. i]
-        local btn = State.chatCopyButtons[i]
-        if frame and frame.CreateTexture and want and not btn then
-            btn = H.MakeCopyButton(frame)
-            State.chatCopyButtons[i] = btn
+        if frame then
+            H.EnsureChatButtonForFrame(frame)
         end
-        if btn then
-            if want then
-                btn:Show()
-            else
-                btn:Hide()
+    end
+    if type(_G.CHAT_FRAMES) == "table" then
+        for _, frameName in pairs(_G.CHAT_FRAMES) do
+            local frame = _G[frameName]
+            if frame then
+                H.EnsureChatButtonForFrame(frame)
             end
         end
     end
-    if not want and State.chatCopy then
-        State.chatCopy:Hide()
+    if not want then
+        for _, btn in pairs(State.chatCopyButtons) do
+            if btn and btn.Hide then
+                btn:Hide()
+            end
+        end
+        if State.chatCopy then
+            State.chatCopy:Hide()
+        end
+    end
+end
+
+function H.SyncChatFade()
+    local disableFade = H.On("chatDisableFade")
+    local fading = not disableFade
+    for i = 1, H.ChatWindowCount() do
+        local frame = _G["ChatFrame" .. i]
+        if frame and frame.SetFading then
+            pcall(frame.SetFading, frame, fading)
+        end
+    end
+    if type(_G.CHAT_FRAMES) == "table" then
+        for _, frameName in pairs(_G.CHAT_FRAMES) do
+            local frame = _G[frameName]
+            if frame and frame.SetFading then
+                pcall(frame.SetFading, frame, fading)
+            end
+        end
+    end
+end
+
+local CHAT_URL_PATTERN = "[%w_.~!*:@&+$/?%%#-]-%w[-.%w]*%w%.%a%a+:?%d*/?[%w_.~!*:@&+$/?%%#=-]*"
+local CHAT_URL_EVENTS = {
+    "CHAT_MSG_CHANNEL",
+    "CHAT_MSG_SAY",
+    "CHAT_MSG_YELL",
+    "CHAT_MSG_WHISPER",
+    "CHAT_MSG_WHISPER_INFORM",
+    "CHAT_MSG_BATTLEGROUND",
+    "CHAT_MSG_BATTLEGROUND_LEADER",
+    "CHAT_MSG_BN_WHISPER",
+    "CHAT_MSG_BN_WHISPER_INFORM",
+    "CHAT_MSG_GUILD",
+    "CHAT_MSG_OFFICER",
+    "CHAT_MSG_PARTY",
+    "CHAT_MSG_PARTY_LEADER",
+    "CHAT_MSG_RAID",
+    "CHAT_MSG_RAID_LEADER",
+    "CHAT_MSG_RAID_WARNING",
+}
+
+function H.WordHasEscapes(word)
+    if not word then
+        return true
+    end
+    if word:find("|T.-|t") or word:find("|A.-|a") or word:find("|H.-|h") then
+        return true
+    end
+    return false
+end
+
+function H.ChatUrlFilter(_, _, msg, author, ...)
+    if not H.On("chatCopyUrl") then
+        return
+    end
+    if H.Hidden(msg) or type(msg) ~= "string" then
+        return
+    end
+    if msg:find("%[MDT_v2:") or msg:find("%[WeakAuras:") or not msg:find(CHAT_URL_PATTERN) then
+        return
+    end
+    local colorCode = H.GetChatUrlColorCode()
+    local seen = {}
+    local changed = false
+    for word in msg:gmatch("%S+") do
+        if not H.WordHasEscapes(word) then
+            local lead, core, trail = word:match("^([%(%[<%{\"']*)(.-)([,%.;:!%?%)%]%>\"']*)$")
+            if core and core ~= "" and not seen[core] and core:match(CHAT_URL_PATTERN) then
+                local escaped = gsub(word, "([%(%)%.%%%+%-%*%?%[%^%$])", "%%%1")
+                local replacement = (lead or "") .. colorCode .. "(|HxiusUrl:" .. core .. "|h" .. core .. "|h)|r" .. (trail or "")
+                msg = gsub(msg, escaped, replacement)
+                seen[core] = true
+                changed = true
+            end
+        end
+    end
+    if changed then
+        return false, msg, author, ...
+    end
+end
+
+function H.InstallChatUrlHooks()
+    if State.chatUrlHooksInstalled then
+        return
+    end
+    State.chatUrlHooksInstalled = true
+    local addFilter = (_G.ChatFrameUtil and _G.ChatFrameUtil.AddMessageEventFilter) or _G.ChatFrame_AddMessageEventFilter
+    if type(addFilter) == "function" then
+        for i = 1, #CHAT_URL_EVENTS do
+            pcall(addFilter, CHAT_URL_EVENTS[i], H.ChatUrlFilter)
+        end
+    end
+    local function HandleLink(link, text)
+        if type(link) == "string" and link:sub(1, 8) == "xiusUrl:" then
+            local url = link:sub(9)
+            if url == "" and type(text) == "string" then
+                url = text:match("|h(.-)|h") or text
+            end
+            H.OpenUrlCopy(url)
+        end
+    end
+    if type(_G.ChatFrame_OnHyperlinkShow) == "function" then
+        hooksecurefunc("ChatFrame_OnHyperlinkShow", function(_, link, text)
+            HandleLink(link, text)
+        end)
+    elseif type(_G.SetItemRef) == "function" then
+        hooksecurefunc("SetItemRef", function(link, text)
+            HandleLink(link, text)
+        end)
+    end
+    if _G.ItemRefTooltip and type(_G.ItemRefTooltip.SetHyperlink) == "function" then
+        local origSetHyperlink = _G.ItemRefTooltip.SetHyperlink
+        _G.ItemRefTooltip.SetHyperlink = function(self, link, ...)
+            if type(link) == "string" and link:sub(1, 8) == "xiusUrl:" then
+                return
+            end
+            return origSetHyperlink(self, link, ...)
+        end
     end
 end
 
@@ -3143,10 +3509,12 @@ end
 
 function H.SyncChatTools()
     H.SyncChatCopyButtons()
+    H.SyncChatFade()
     H.SyncChatHistoryBoxes()
 end
 
 function H.InstallChatHooks()
+    H.InstallChatUrlHooks()
     if State.chatHooksInstalled or type(hooksecurefunc) ~= "function" then
         return
     end
@@ -3164,9 +3532,12 @@ function H.InstallChatHooks()
     end
     -- Newly popped-out whisper or chat tabs get the button and the history hooks.
     hookGlobal("FCF_OpenTemporaryWindow", H.SyncChatTools)
+    hookGlobal("FCF_SetTemporaryWindowType", H.SyncChatTools)
     hookGlobal("FCF_OpenNewWindow", H.SyncChatTools)
+    hookGlobal("ChatFrame_OnLoad", H.SyncChatTools)
     hookUtil("OpenTemporaryWindow", H.SyncChatTools)
     hookUtil("OpenNewWindow", H.SyncChatTools)
+    hookUtil("OnLoad", H.SyncChatTools)
     hookGlobal("ChatEdit_SendText", H.OnChatSend)
     hookUtil("SendText", H.OnChatSend)
     -- Activate re-applies SetAltArrowKeyMode(false). Deactivate resets the browse index.

@@ -148,7 +148,7 @@ local function MapFrame()
 end
 
 local function IsMaximized(map)
-    if not (map and map.IsMaximized) then
+    if not map or not map.IsMaximized then
         return false
     end
     local ok, value = pcall(map.IsMaximized, map)
@@ -284,7 +284,7 @@ local function UpdateTip(button)
 end
 
 local function FrameLevel(frame)
-    if not (frame and frame.GetFrameLevel) then
+    if not frame or not frame.GetFrameLevel then
         return nil
     end
     local ok, level = pcall(frame.GetFrameLevel, frame)
@@ -295,7 +295,7 @@ local function FrameLevel(frame)
 end
 
 local function FrameStrata(frame)
-    if not (frame and frame.GetFrameStrata) then
+    if not frame or not frame.GetFrameStrata then
         return nil
     end
     local ok, strata = pcall(frame.GetFrameStrata, frame)
@@ -415,7 +415,7 @@ local function MarkDirty(button)
 end
 
 local function FrameShown(frame)
-    if not (frame and frame.IsShown) then
+    if not frame or not frame.IsShown then
         return false
     end
     local ok, shown = pcall(frame.IsShown, frame)
@@ -426,7 +426,7 @@ local function FrameShown(frame)
 end
 
 Hovered = function(frame)
-    if not (frame and frame.IsMouseOver) then
+    if not frame or not frame.IsMouseOver then
         return false
     end
     local ok, over = pcall(frame.IsMouseOver, frame)
@@ -437,7 +437,7 @@ Hovered = function(frame)
 end
 
 local function FrameWidth(frame)
-    if not (frame and frame.GetWidth) then
+    if not frame or not frame.GetWidth then
         return nil
     end
     local ok, width = pcall(frame.GetWidth, frame)

@@ -598,7 +598,7 @@ function DE.Init()
     local coreRegistered = false
     local core = _G.XiusCore
     if core and type(core.AddItemTooltipHandler) == "function" then
-        coreRegistered = core:AddItemTooltipHandler("DisenchantValue", 50, RenderDisenchantLines) and true or false
+        coreRegistered = core:AddItemTooltipHandler("DisenchantValue", 50, RenderDisenchantLines, { allowCompare = true }) and true or false
     end
 
     local tdp = _G.TooltipDataProcessor
@@ -606,10 +606,10 @@ function DE.Init()
     if type(tdp) == "table" and type(tdp.AddTooltipPostCall) == "function" and type(types) == "table" and types.Item ~= nil then
         if not coreRegistered then
             pcall(tdp.AddTooltipPostCall, types.Item, RenderDisenchantLines)
-        end
-        if not st.hookedCompare then
-            st.hookedCompare = true
-            pcall(tdp.AddTooltipPostCall, types.Item, OnCompareItemTooltip)
+            if not st.hookedCompare then
+                st.hookedCompare = true
+                pcall(tdp.AddTooltipPostCall, types.Item, OnCompareItemTooltip)
+            end
         end
     elseif not st.hookedFallback then
         st.hookedFallback = true

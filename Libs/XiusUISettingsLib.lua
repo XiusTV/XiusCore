@@ -230,6 +230,24 @@ Lib.catalog = {
         url = "https://www.curseforge.com/wow/addons/xius-its-dead/",
         addon = "XiusItsDead",
     },
+    BuffTracker = {
+        id = "BuffTracker",
+        menuTitle = "Buff Tracker",
+        title = "Xius Buff Tracker",
+        group = "HUD & Combat",
+        order = 36,
+        description = "Tracks missing raid, class, pet, weapon, and consumable buffs with click-to-buff icons.",
+        addon = "XiusBuffTracker",
+    },
+    Frames = {
+        id = "Frames",
+        menuTitle = "Frames",
+        title = "Xius Frames",
+        group = "HUD & Combat",
+        order = 37,
+        description = "Lightweight party, raid, main tank, and pet unit frames with click-casting and HoT/debuff tracking.",
+        addon = "XiusFrames",
+    },
     GearSet = {
         id = "GearSet",
         menuTitle = "Gear Set",
@@ -374,7 +392,7 @@ Lib.catalog = {
 
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Usage", "Profiles" } },
-    { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead" } },
+    { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead", "BuffTracker", "Frames" } },
     { title = "Utilities & System", ids = { "QoL", "Maps", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "GearSet", "OneBank", "KillStreak", "SpellUpgrade" } },
     { title = "Info", ids = { "About" } },
 }
@@ -467,6 +485,8 @@ local TITLE_BY_ID = {
     XPRep = "XP & Rep",
     Marks = "Marks Bar",
     ItsDead = "It's Dead",
+    BuffTracker = "Buff Tracker",
+    Frames = "Frames",
     GearSet = "Gear Set",
     Debug = "Debug",
     Usage = "Addon Usage",
@@ -2312,6 +2332,8 @@ Lib.SEARCH_KEYWORDS = {
     Usage = "addon usage performance memory kb kb/s delta cpu ms collect garbage gc sort diagnostic profiler",
     SpellUpgrade = "spell upgrade spell ranks downrank action bar rank",
     ItsDead = "its dead it's dead lethal dot finisher execute nameplate",
+    BuffTracker = "buff tracker reminders missing raid class self pet consumable weapon poison oil flask food click glow",
+    Frames = "frames unit raid party tank pet click cast heal hot buff debuff dispel aggro range test preset",
     XPRep = "xp rep experience rested reputation tracker",
     QoL = "quality of life qol loot vendor repair pvp afk quest chat summon minimap buttons collector tray",
     Threat = "threat meter aggro tank warning",

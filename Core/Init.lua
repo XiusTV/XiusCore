@@ -290,6 +290,8 @@ XiusUI.PAGE_ORDER = {
     { id = "XPRep", label = "XP & Rep", icon = "Interface\\Icons\\INV_Misc_Coin_01" },
     { id = "Marks", label = "Marks Bar", icon = "Interface\\Icons\\Ability_Hunter_MarkedForDeath" },
     { id = "ItsDead", label = "It's Dead", icon = "Interface\\AddOns\\XiusItsDead\\icon" },
+    { id = "BuffTracker", label = "Buff Tracker", icon = "Interface\\Icons\\Spell_Holy_MagicalSentry" },
+    { id = "Frames", label = "Frames", icon = "Interface\\Icons\\Spell_Holy_FlashHeal" },
     { id = "QoL", label = "Quality of Life", icon = "Interface\\Icons\\INV_Misc_Wrench_01" },
     { id = "Maps", label = "Maps", icon = "Interface\\Icons\\INV_Misc_Map_01" },
     { id = "LFG", label = "LFG", icon = "Interface\\Icons\\INV_Misc_GroupNeedMore" },
@@ -543,6 +545,18 @@ function XiusUI:CoreDB()
     if XiusCoreDB.qol.chatCopyButton == nil then
         XiusCoreDB.qol.chatCopyButton = true
     end
+    if XiusCoreDB.qol.chatCopyUrl == nil then
+        XiusCoreDB.qol.chatCopyUrl = true
+    end
+    if XiusCoreDB.qol.chatDisableFade == nil then
+        XiusCoreDB.qol.chatDisableFade = false
+    end
+    if type(XiusCoreDB.qol.chatCopyMaxLines) ~= "number" or XiusCoreDB.qol.chatCopyMaxLines < 50 then
+        XiusCoreDB.qol.chatCopyMaxLines = 500
+    end
+    if type(XiusCoreDB.qol.chatUrlColor) ~= "table" or type(XiusCoreDB.qol.chatUrlColor.r) ~= "number" then
+        XiusCoreDB.qol.chatUrlColor = { r = 0, g = 0.678431, b = 1 }
+    end
     if XiusCoreDB.qol.chatHistoryArrows == nil then
         XiusCoreDB.qol.chatHistoryArrows = true
     end
@@ -646,6 +660,18 @@ function XiusUI:Migrate()
     end
     if qol.chatCopyButton == nil then
         qol.chatCopyButton = true
+    end
+    if qol.chatCopyUrl == nil then
+        qol.chatCopyUrl = true
+    end
+    if qol.chatDisableFade == nil then
+        qol.chatDisableFade = false
+    end
+    if type(qol.chatCopyMaxLines) ~= "number" or qol.chatCopyMaxLines < 50 then
+        qol.chatCopyMaxLines = 500
+    end
+    if type(qol.chatUrlColor) ~= "table" or type(qol.chatUrlColor.r) ~= "number" then
+        qol.chatUrlColor = { r = 0, g = 0.678431, b = 1 }
     end
     if qol.chatHistoryArrows == nil then
         qol.chatHistoryArrows = true

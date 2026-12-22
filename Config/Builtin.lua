@@ -323,7 +323,32 @@ Lib:RegisterModule({
                 return Flag("chatCopyButton", true)
             end, function(value)
                 SetQoL("chatCopyButton", value)
-            end, "Adds a small copy icon in the top right corner of each chat window. Click it to open a window with the chat text already selected, then press Ctrl+C.")
+            end, "Shows a copy icon in the bottom-right corner of each chat window when you hover over it. Click to open a color-preserved copy window where you can highlight and press Ctrl+C.")
+            api:AddCheckbox("Clickable URL links in chat", function()
+                return Flag("chatCopyUrl", true)
+            end, function(value)
+                SetQoL("chatCopyUrl", value)
+            end, "Highlights web links in chat so clicking them opens a compact copy box with the URL pre-selected for Ctrl+C.")
+            api:AddColorPicker("Chat URL link color", function()
+                local c = QoLDB().chatUrlColor
+                if type(c) == "table" and type(c.r) == "number" and type(c.g) == "number" and type(c.b) == "number" then
+                    return c.r, c.g, c.b
+                end
+                return 0, 0.678431, 1
+            end, function(r, g, b)
+                QoLDB().chatUrlColor = { r = r, g = g, b = b }
+            end, "Color used to highlight clickable URL links in chat.")
+            api:AddCheckbox("Disable chat fade", function()
+                return Flag("chatDisableFade", false)
+            end, function(value)
+                SetQoL("chatDisableFade", value)
+            end, "Prevents chat messages from fading out when you are not hovering over the chat window.")
+            api:AddSlider("Max lines copied", 50, 1000, 25, function()
+                local n = tonumber(QoLDB().chatCopyMaxLines) or 500
+                return math.max(50, math.min(1000, n))
+            end, function(value)
+                QoLDB().chatCopyMaxLines = math.floor(value + 0.5)
+            end, "Maximum number of recent lines loaded into the chat copy window.")
             api:AddCheckbox("Scroll chat history with Up/Down arrow keys", function()
                 return Flag("chatHistoryArrows", true)
             end, function(value)

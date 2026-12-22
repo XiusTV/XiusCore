@@ -62,6 +62,7 @@ S.CAPS = {
 -- Small value helpers (secret-safe on retail builds that mark values)
 ---------------------------------------------------------------------------
 
+---@secret-guard value is-secret
 function S.Hidden(value)
     if issecretvalue then
         local ok, secret = pcall(issecretvalue, value)
@@ -91,6 +92,7 @@ function S.Hidden(value)
     return false
 end
 
+---@return number?
 function S.Num(value)
     if S.Hidden(value) then
         return nil
@@ -112,6 +114,7 @@ function S.Num(value)
     return n
 end
 
+---@return string?
 function S.Str(value)
     if S.Hidden(value) then
         return nil
@@ -267,6 +270,7 @@ S.CALLBACK_PRODUCERS = {
     XIUS_SPELLS_UPDATED = "SpellCache",
     XIUS_QUESTLOG_UPDATED = "QuestCache",
     XIUS_PLAYER_AURA_UPDATED = "AuraCache",
+    XIUS_GROUP_AURA_UPDATED = "AuraCache",
     XIUS_TARGET_CHANGED = "AuraCache",
     XIUS_COMBAT_ENTER = "CombatGate",
     XIUS_COMBAT_LEAVE = "CombatGate",
@@ -279,7 +283,10 @@ function XiusCore:RegisterCallback(event, owner, fn)
     -- Auto-boot the lazy producer service so subscribers never miss invalidation callbacks.
     local producer = S.CALLBACK_PRODUCERS[event]
     if producer and self.UseService then
-        self:UseService(producer)
+        local svc = self:UseService(producer)
+        if event == "XIUS_GROUP_AURA_UPDATED" and svc and type(svc.EnableGroupAuras) == "function" then
+            svc.EnableGroupAuras()
+        end
     end
     self._callbacks = self._callbacks or {}
     local bucket = self._callbacks[event]
@@ -820,6 +827,12 @@ function S.ScanLink(cache, link, slot)
         end
     end
     local record = S.Finish(link, out, weapon)
+    local count = (cache._count or 0) + 1
+    if count > 512 then
+        wipe(cache)
+        count = 1
+    end
+    cache._count = count
     cache[link] = record
     return record
 end
@@ -1239,6 +1252,45 @@ function S.MakeInventory()
             end
             return state.snap.index[itemID]
         end,
+        GetBagCount = function(_, itemID)
+            if not state.snap then
+                S.InvRebuild(state)
+            end
+            itemID = S.Num(itemID)
+            if not itemID or not state.snap or not state.snap.index then
+                return 0
+            end
+            local list = state.snap.index[itemID]
+            if type(list) ~= "table" then
+                return 0
+            end
+            local total = 0
+            for i = 1, #list do
+                local row = list[i]
+                if row and row.where == "bag" then
+                    total = total + (S.Num(row.count) or 1)
+                end
+            end
+            return total
+        end,
+        HasWeaponInSlot = function(_, slotID)
+            if not state.snap then
+                S.InvRebuild(state)
+            end
+            slotID = S.Num(slotID)
+            local eq = slotID and state.snap and state.snap.equipped and state.snap.equipped[slotID]
+            local itemID = eq and S.Num(eq.itemID)
+            if not itemID then
+                return false, nil
+            end
+            if C_Item and C_Item.GetItemInfoInstant then
+                local ok, _, _, _, _, _, classID, subClassID = pcall(C_Item.GetItemInfoInstant, itemID)
+                if ok and S.Num(classID) == 2 then
+                    return true, S.Num(subClassID)
+                end
+            end
+            return false, nil
+        end,
     }
 end
 
@@ -1650,10 +1702,12 @@ end
 function S.MakeSecretValue()
     local api = {}
 
+    ---@secret-guard value is-secret
     function api:IsSecret(value)
         return S.Hidden(value)
     end
 
+    ---@secret-guard value is-secret
     function api:IsSecretTable(value)
         if issecrettable then
             local ok, secret = pcall(issecrettable, value)
@@ -1664,6 +1718,7 @@ function S.MakeSecretValue()
         return S.Hidden(value)
     end
 
+    ---@return table?
     function api:SafeTable(value)
         if value == nil or self:IsSecretTable(value) then
             return nil
@@ -1675,6 +1730,7 @@ function S.MakeSecretValue()
         return value
     end
 
+    ---@return string
     function api:ReadableString(value, fallback)
         if self:IsSecret(value) then
             return fallback or ""
@@ -1686,6 +1742,7 @@ function S.MakeSecretValue()
         return value
     end
 
+    ---@return string?
     function api:SafeString(value, fallback)
         if self:IsSecret(value) then
             return fallback
@@ -1697,6 +1754,7 @@ function S.MakeSecretValue()
         return value
     end
 
+    ---@return boolean?
     function api:ReadableBool(value, fallback)
         if self:IsSecret(value) then
             return fallback
@@ -1710,6 +1768,7 @@ function S.MakeSecretValue()
         return fallback
     end
 
+    ---@return boolean
     function api:SafeEquals(a, b)
         if self:IsSecret(a) or self:IsSecret(b) then
             return false
@@ -1717,6 +1776,7 @@ function S.MakeSecretValue()
         return a == b
     end
 
+    ---@return number?
     function api:ReadableNumber(value, fallback)
         if self:IsSecret(value) then
             return fallback
@@ -2009,9 +2069,6 @@ function S.SkipTooltipCore(tooltip)
     if type(tooltip) ~= "table" or tooltip.xiusScanner then
         return true
     end
-    if S.IsCompareTooltip(tooltip) then
-        return true
-    end
     if tooltip.IsForbidden then
         local ok, forbidden = pcall(tooltip.IsForbidden, tooltip)
         if not ok or S.Hidden(forbidden) or forbidden then
@@ -2073,13 +2130,23 @@ function S.DispatchTooltip(channel, tooltip, data)
     if not list or #list == 0 then
         return
     end
+    local checkedCompare, isCompare = false, false
     local checkedAnchor, anchorNone = false, false
     local checkedSecret, hasSecrets = false, false
     S.tipDepth = (S.tipDepth or 0) + 1
     for i = 1, #list do
         local row = list[i]
         local skip = false
-        if not row.allowAnchorNone then
+        if not row.allowCompare then
+            if not checkedCompare then
+                checkedCompare = true
+                isCompare = S.IsCompareTooltip(tooltip)
+            end
+            if isCompare then
+                skip = true
+            end
+        end
+        if not skip and not row.allowAnchorNone then
             if not checkedAnchor then
                 checkedAnchor = true
                 anchorNone = S.IsTooltipAnchorNone(tooltip)
@@ -2157,6 +2224,7 @@ function S.TipAddChannel(_, channelName, id, priority, fn, opts)
     priority = tonumber(priority) or 0
     local allowSecret = type(opts) == "table" and opts.allowSecret == true or false
     local allowAnchorNone = type(opts) == "table" and opts.allowAnchorNone == true or false
+    local allowCompare = type(opts) == "table" and opts.allowCompare == true or false
     local list = channel.handlers
     for i = 1, #list do
         if list[i].id == id then
@@ -2164,6 +2232,7 @@ function S.TipAddChannel(_, channelName, id, priority, fn, opts)
             list[i].fn = fn
             list[i].allowSecret = allowSecret
             list[i].allowAnchorNone = allowAnchorNone
+            list[i].allowCompare = allowCompare
             list[i].failed = nil
             S.SortTipChannel(channel)
             return true
@@ -2176,6 +2245,7 @@ function S.TipAddChannel(_, channelName, id, priority, fn, opts)
         fn = fn,
         allowSecret = allowSecret,
         allowAnchorNone = allowAnchorNone,
+        allowCompare = allowCompare,
         order = channel.order,
     }
     S.SortTipChannel(channel)
@@ -2829,7 +2899,14 @@ function S.BuildRosterInto(state)
     if inRaid and count > 0 then
         for i = 1, count do
             local unit = "raid" .. i
-            if UnitExists and UnitExists(unit) and not (UnitIsUnit and UnitIsUnit(unit, "player")) then
+            local isSelf = false
+            if UnitIsUnit then
+                local okSelf, same = pcall(UnitIsUnit, unit, "player")
+                if okSelf and not S.Hidden(same) and same then
+                    isSelf = true
+                end
+            end
+            if UnitExists and UnitExists(unit) and not isSelf then
                 pushUnit(unit)
             end
         end
@@ -3294,30 +3371,229 @@ end
 -- AuraCache — zero-alloc player helpful buffs & target player debuffs
 ---------------------------------------------------------------------------
 
+function S.AurasRestricted()
+    if C_Secrets and C_Secrets.ShouldAurasBeSecret then
+        local ok, v = pcall(C_Secrets.ShouldAurasBeSecret)
+        if not ok or S.Hidden(v) then
+            return true
+        end
+        return v == true
+    end
+    return false
+end
+
+local spellSecrecyCache = {}
+local spellSecrecyCount = 0
+
+function S.IsAuraSpellTrackable(spellID)
+    spellID = S.Num(spellID)
+    if not spellID then
+        return false
+    end
+    local cached = spellSecrecyCache[spellID]
+    if cached ~= nil then
+        return cached
+    end
+    local result = false
+    local neverSecret = Enum and Enum.SecrecyLevel and Enum.SecrecyLevel.NeverSecret
+    if neverSecret ~= nil and C_Secrets and C_Secrets.GetSpellAuraSecrecy then
+        local ok, level = pcall(C_Secrets.GetSpellAuraSecrecy, spellID)
+        result = ok and (not S.Hidden(level)) and level == neverSecret
+    end
+    spellSecrecyCount = spellSecrecyCount + 1
+    if spellSecrecyCount > 512 then
+        wipe(spellSecrecyCache)
+        spellSecrecyCount = 1
+    end
+    spellSecrecyCache[spellID] = result
+    return result
+end
+
+function S.ReadDirectUnitAura(state, unit, spellID)
+    spellID = S.Num(spellID)
+    if not unit or not spellID then
+        return nil
+    end
+    if not (C_UnitAuras and (C_UnitAuras.GetUnitAuraBySpellID or (unit == "player" and C_UnitAuras.GetPlayerAuraBySpellID))) then
+        return nil
+    end
+    if unit ~= "player" and not (UnitExists and UnitExists(unit)) then
+        return nil
+    end
+    local ok, aura
+    if unit == "player" and C_UnitAuras.GetPlayerAuraBySpellID then
+        ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spellID)
+    end
+    if (not ok or aura == nil) and C_UnitAuras.GetUnitAuraBySpellID then
+        ok, aura = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, spellID)
+    end
+    if not ok or aura == nil then
+        return nil
+    end
+    local row = state.directAuraRow
+    if not row then
+        row = {}
+        state.directAuraRow = row
+    end
+    if type(aura) == "table" and not S.Hidden(aura) then
+        row.spellId = S.Num(aura.spellId) or spellID
+        row.name = S.Str(aura.name)
+        row.icon = S.Num(aura.icon)
+        row.expirationTime = S.Num(aura.expirationTime) or 0
+        row.duration = S.Num(aura.duration) or 0
+        row.applications = S.Num(aura.applications) or 0
+        row.sourceUnit = S.Str(aura.sourceUnit)
+    else
+        row.spellId = spellID
+        row.name = nil
+        row.icon = nil
+        row.expirationTime = 0
+        row.duration = 0
+        row.applications = 0
+        row.sourceUnit = nil
+    end
+    return row
+end
+
 function S.ScanPlayerAuras(state)
+    if S.AurasRestricted() then
+        state.playerSecret = true
+        state.playerDirty = false
+        return
+    end
+    local sawSecret = false
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        local ok1, first = pcall(C_UnitAuras.GetAuraDataByIndex, "player", 1, "HELPFUL")
+        if ok1 and first ~= nil and (S.Hidden(first) or (type(first) == "table" and S.Hidden(first.spellId))) then
+            state.playerSecret = true
+            state.playerDirty = false
+            return
+        end
+    end
     local byID = state.playerByID
     local byName = state.playerByName
+    local metaByID = state.playerMetaByID
+    local metaByName = state.playerMetaByName
+    local metaByIcon = state.playerMetaByIcon
+    local pool = state.playerAuraPool
     S.Wipe(byID)
     S.Wipe(byName)
+    S.Wipe(metaByID)
+    S.Wipe(metaByName)
+    S.Wipe(metaByIcon)
+    local n = 0
     if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
         for i = 1, 40 do
             local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
             if not ok or aura == nil then
                 break
             end
-            if type(aura) == "table" and not S.Hidden(aura) then
+            if S.Hidden(aura) then
+                sawSecret = true
+            elseif type(aura) == "table" then
                 local sid = S.Num(aura.spellId)
                 local nm = S.Str(aura.name)
-                if sid then
-                    byID[sid] = true
+                local icon = S.Num(aura.icon)
+                if not sid and aura.spellId ~= nil and S.Hidden(aura.spellId) then
+                    sawSecret = true
                 end
-                if nm then
-                    byName[nm] = true
+                local expTime = S.Num(aura.expirationTime) or 0
+                local dur = S.Num(aura.duration) or 0
+                local apps = S.Num(aura.applications) or 0
+                local src = S.Str(aura.sourceUnit)
+                if sid or nm or icon then
+                    n = n + 1
+                    local row = pool[n]
+                    if not row then
+                        row = {}
+                        pool[n] = row
+                    end
+                    row.spellId = sid
+                    row.name = nm
+                    row.icon = icon
+                    row.expirationTime = expTime
+                    row.duration = dur
+                    row.applications = apps
+                    row.sourceUnit = src
+                    if sid then
+                        byID[sid] = true
+                        metaByID[sid] = row
+                    end
+                    if nm then
+                        byName[nm] = true
+                        metaByName[nm] = row
+                    end
+                    if icon and not metaByIcon[icon] then
+                        metaByIcon[icon] = row
+                    end
                 end
             end
         end
     end
+    state.playerSecret = sawSecret
     state.playerDirty = false
+end
+
+function S.ScanUnitHelpfulAuras(state, unit)
+    local cache = state.unitCaches[unit]
+    if not cache then
+        cache = { byID = {}, metaByID = {}, metaByName = {}, pool = {}, dirty = true }
+        state.unitCaches[unit] = cache
+    end
+    if S.AurasRestricted() then
+        cache.dirty = false
+        return cache
+    end
+    if UnitExists and UnitExists(unit) and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        local ok1, first = pcall(C_UnitAuras.GetAuraDataByIndex, unit, 1, "HELPFUL")
+        if ok1 and first ~= nil and (S.Hidden(first) or (type(first) == "table" and S.Hidden(first.spellId))) then
+            cache.dirty = false
+            return cache
+        end
+    end
+    local byID = cache.byID
+    local metaByID = cache.metaByID
+    local metaByName = cache.metaByName
+    local pool = cache.pool
+    S.Wipe(byID)
+    S.Wipe(metaByID)
+    S.Wipe(metaByName)
+    local n = 0
+    if UnitExists and UnitExists(unit) and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        for i = 1, 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
+            if not ok or aura == nil then
+                break
+            end
+            if type(aura) == "table" and not S.Hidden(aura) then
+                local sid = S.Num(aura.spellId)
+                local nm = S.Str(aura.name)
+                if sid or nm then
+                    n = n + 1
+                    local row = pool[n]
+                    if not row then
+                        row = {}
+                        pool[n] = row
+                    end
+                    row.spellId = sid
+                    row.name = nm
+                    row.icon = S.Num(aura.icon)
+                    row.expirationTime = S.Num(aura.expirationTime) or 0
+                    row.duration = S.Num(aura.duration) or 0
+                    row.sourceUnit = S.Str(aura.sourceUnit)
+                    if sid then
+                        byID[sid] = true
+                        metaByID[sid] = row
+                    end
+                    if nm then
+                        metaByName[nm] = row
+                    end
+                end
+            end
+        end
+    end
+    cache.dirty = false
+    return cache
 end
 
 function S.ScanTargetPlayerDebuffs(state)
@@ -3360,12 +3636,29 @@ function S.MakeAuraCache()
     local state = {
         playerDirty = true,
         targetDirty = true,
+        groupEnabled = false,
+        groupPending = false,
         playerByID = {},
         playerByName = {},
+        playerMetaByID = {},
+        playerMetaByName = {},
+        playerMetaByIcon = {},
+        playerAuraPool = {},
+        unitCaches = {},
         targetDebuffs = {},
         debuffPool = {},
         frame = CreateFrame("Frame"),
     }
+    local function ScheduleGroupFire()
+        if state.groupPending then
+            return
+        end
+        state.groupPending = true
+        S.After(0.15, function()
+            state.groupPending = false
+            XiusCore:FireCallback("XIUS_GROUP_AURA_UPDATED")
+        end)
+    end
     state.frame:SetScript("OnEvent", function(_, event, unit)
         if event == "UNIT_AURA" then
             if S.Hidden(unit) then
@@ -3376,13 +3669,32 @@ function S.MakeAuraCache()
                 XiusCore:FireCallback("XIUS_PLAYER_AURA_UPDATED")
             elseif unit == "target" then
                 state.targetDirty = true
+            elseif state.groupEnabled and type(unit) == "string" then
+                local head = unit:sub(1, 5)
+                if head == "party" or unit:sub(1, 4) == "raid" then
+                    local c = state.unitCaches[unit]
+                    if c then
+                        c.dirty = true
+                    end
+                    ScheduleGroupFire()
+                end
             end
         elseif event == "PLAYER_TARGET_CHANGED" then
             state.targetDirty = true
             XiusCore:FireCallback("XIUS_TARGET_CHANGED")
+        elseif event == "GROUP_ROSTER_UPDATE" then
+            for _, c in pairs(state.unitCaches) do
+                c.dirty = true
+            end
+            if state.groupEnabled then
+                ScheduleGroupFire()
+            end
         else
             state.playerDirty = true
             state.targetDirty = true
+            for _, c in pairs(state.unitCaches) do
+                c.dirty = true
+            end
         end
     end)
     S.Register(state.frame, { "PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED" })
@@ -3391,8 +3703,17 @@ function S.MakeAuraCache()
     else
         pcall(state.frame.RegisterEvent, state.frame, "UNIT_AURA")
     end
+    local function EnableGroupAuras()
+        if state.groupEnabled then
+            return
+        end
+        state.groupEnabled = true
+        pcall(state.frame.RegisterEvent, state.frame, "UNIT_AURA")
+        pcall(state.frame.RegisterEvent, state.frame, "GROUP_ROSTER_UPDATE")
+    end
     return {
         frame = state.frame,
+        EnableGroupAuras = EnableGroupAuras,
         HasPlayerAura = function(_, spellID, fallbackName)
             if state.playerDirty then
                 S.ScanPlayerAuras(state)
@@ -3405,11 +3726,89 @@ function S.MakeAuraCache()
             end
             return false
         end,
+        GetPlayerAuraInfo = function(_, spellID, fallbackName)
+            if state.playerDirty then
+                S.ScanPlayerAuras(state)
+            end
+            if spellID and state.playerMetaByID[spellID] then
+                return state.playerMetaByID[spellID]
+            end
+            if fallbackName and state.playerMetaByName[fallbackName] then
+                return state.playerMetaByName[fallbackName]
+            end
+            return nil
+        end,
+        GetPlayerAuraByIcon = function(_, iconID)
+            if state.playerDirty then
+                S.ScanPlayerAuras(state)
+            end
+            return iconID and state.playerMetaByIcon[iconID] or nil
+        end,
         GetPlayerAuras = function()
             if state.playerDirty then
                 S.ScanPlayerAuras(state)
             end
             return state.playerByID, state.playerByName
+        end,
+        ArePlayerAurasSecret = function()
+            if S.AurasRestricted() then
+                return true
+            end
+            if state.playerDirty then
+                S.ScanPlayerAuras(state)
+            end
+            return state.playerSecret == true
+        end,
+        AreAurasRestricted = function()
+            return S.AurasRestricted()
+        end,
+        IsSpellTrackable = function(_, spellID)
+            return S.IsAuraSpellTrackable(spellID)
+        end,
+        GetUnitAuraBySpellID = function(_, unit, spellID)
+            return S.ReadDirectUnitAura(state, unit, spellID)
+        end,
+        GetUnitAuraInfo = function(_, unit, spellID, fallbackName)
+            if not unit or (not spellID and not fallbackName) then
+                return nil
+            end
+            if unit == "player" then
+                if state.playerDirty then
+                    S.ScanPlayerAuras(state)
+                end
+                if spellID and state.playerMetaByID[spellID] then
+                    return state.playerMetaByID[spellID]
+                end
+                if fallbackName and state.playerMetaByName[fallbackName] then
+                    return state.playerMetaByName[fallbackName]
+                end
+                return nil
+            end
+            EnableGroupAuras()
+            local c = state.unitCaches[unit]
+            if not c or c.dirty then
+                c = S.ScanUnitHelpfulAuras(state, unit)
+            end
+            if spellID and c.metaByID[spellID] then
+                return c.metaByID[spellID]
+            end
+            if fallbackName and c.metaByName and c.metaByName[fallbackName] then
+                return c.metaByName[fallbackName]
+            end
+            return nil
+        end,
+        GetWeaponEnchants = function()
+            if type(GetWeaponEnchantInfo) ~= "function" then
+                return false, 0, 0, nil, false, 0, 0, nil
+            end
+            local ok, hasMH, mhExp, mhChg, mhID, hasOH, ohExp, ohChg, ohID = pcall(GetWeaponEnchantInfo)
+            if not ok then
+                return false, 0, 0, nil, false, 0, 0, nil
+            end
+            local mh = (not S.Hidden(hasMH)) and hasMH and true or false
+            local oh = (not S.Hidden(hasOH)) and hasOH and true or false
+            return mh, S.Num(mhExp) or 0, S.Num(mhChg) or 0, S.Num(mhID),
+                oh, S.Num(ohExp) or 0, S.Num(ohChg) or 0, S.Num(ohID)
         end,
         GetTargetPlayerDebuffs = function()
             if state.targetDirty then
@@ -3423,6 +3822,9 @@ function S.MakeAuraCache()
             end
             if not unit or unit == "target" then
                 S.ScanTargetPlayerDebuffs(state)
+            end
+            if unit and unit ~= "player" and unit ~= "target" then
+                S.ScanUnitHelpfulAuras(state, unit)
             end
         end,
     }
@@ -3457,6 +3859,7 @@ XiusCore.Callback = {
     Spells = "XIUS_SPELLS_UPDATED",
     QuestLog = "XIUS_QUESTLOG_UPDATED",
     PlayerAura = "XIUS_PLAYER_AURA_UPDATED",
+    GroupAura = "XIUS_GROUP_AURA_UPDATED",
     TargetChanged = "XIUS_TARGET_CHANGED",
     CombatEnter = "XIUS_COMBAT_ENTER",
     CombatLeave = "XIUS_COMBAT_LEAVE",

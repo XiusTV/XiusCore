@@ -1038,7 +1038,10 @@ function M:EndDrag(entry, handlerName)
 end
 
 function M:HookFrame(entry)
-    local frame = entry and entry.frame
+    if not entry then
+        return
+    end
+    local frame = entry.frame
     if type(frame) ~= "table" or entry._moverHooked or not frame.HookScript then
         return
     end
