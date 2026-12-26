@@ -57,9 +57,556 @@ Lib.mode = Lib.mode or "modules"
 Lib.framesUnlocked = Lib.framesUnlocked and true or false
 
 local GOLD = { 1, 209 / 255, 0, 1 }
-local MUTED = { 110 / 255, 115 / 255, 128 / 255, 1 }
+local CLASSIC_BORDER = { 0.86, 0.72, 0.34, 0.95 }
+local MODERN_WINDOW_BORDER = { 0.29, 0.29, 0.31, 0.95 } -- Neutral dark-slate metallic (#4A4A50)
+local MUTED = { 0.50, 0.50, 0.50, 1 }
 Lib.GOLD = GOLD
-Lib.CHARCOAL = { 0.07, 0.06, 0.06, 0.96 }
+Lib.CLASSIC_BORDER = CLASSIC_BORDER
+Lib.CHARCOAL = { 0.07, 0.06, 0.06, 0.84 }
+Lib.THEMES = {
+    { value = "blizzard_modern", text = "Blizzard Modern" },
+    { value = "blizzard_classic", text = "Blizzard Classic" },
+}
+Lib.themeCallbacks = Lib.themeCallbacks or {}
+Lib._themedFrames = Lib._themedFrames or setmetatable({}, { __mode = "k" })
+Lib._themedBars = Lib._themedBars or setmetatable({}, { __mode = "k" })
+Lib._themedDividers = Lib._themedDividers or setmetatable({}, { __mode = "k" })
+Lib._themedSlots = Lib._themedSlots or setmetatable({}, { __mode = "k" })
+
+local function ThemePaintTex(tex, r, g, b, a)
+    if not tex then
+        return
+    end
+    if tex.SetColorTexture then
+        tex:SetColorTexture(r, g, b, a or 1)
+    else
+        tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+        tex:SetVertexColor(r, g, b, a or 1)
+    end
+end
+
+function Lib:GetPixelSize(frame)
+    if PixelUtil then
+        return 1
+    end
+    local physH = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()) or 768
+    if type(physH) ~= "number" or physH <= 0 then
+        physH = 768
+    end
+    local scale = 1
+    if frame and frame.GetEffectiveScale then
+        local ok, s = pcall(frame.GetEffectiveScale, frame)
+        if ok and type(s) == "number" and s > 0 and not (issecretvalue and issecretvalue(s)) then
+            scale = s
+        end
+    end
+    local px = (768 / physH) / scale
+    if px < 0.5 then
+        px = 0.5
+    elseif px > 2 then
+        px = 2
+    end
+    return px
+end
+
+function Lib:NormalizeTheme(value)
+    if value == "blizzard_classic" then
+        return "blizzard_classic"
+    end
+    return "blizzard_modern"
+end
+
+function Lib:GetTheme()
+    local db = type(XiusCoreDB) == "table" and XiusCoreDB or nil
+    local general = db and type(db.general) == "table" and db.general or nil
+    local raw = general and general.uiTheme or nil
+    local norm = self:NormalizeTheme(raw)
+    if general and raw ~= nil and raw ~= norm then
+        general.uiTheme = norm
+    end
+    return norm
+end
+
+function Lib:IsClassicTheme()
+    return self:GetTheme() == "blizzard_classic"
+end
+
+function Lib:GetThemeAccent()
+    if self:IsClassicTheme() then
+        return CLASSIC_BORDER[1], CLASSIC_BORDER[2], CLASSIC_BORDER[3]
+    end
+    return MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3]
+end
+
+function Lib:RegisterThemeCallback(keyOrFn, maybeFn)
+    if type(keyOrFn) == "function" then
+        self.themeCallbacks[keyOrFn] = keyOrFn
+    elseif type(keyOrFn) == "string" and keyOrFn ~= "" and type(maybeFn) == "function" then
+        self.themeCallbacks[keyOrFn] = maybeFn
+    end
+end
+
+local function EnsureModernEdges(frame, px)
+    local edges = frame._xiusModernEdges
+    if not edges then
+        edges = {}
+        local names = { "top", "bottom", "left", "right" }
+        for i = 1, 4 do
+            local line = frame:CreateTexture(nil, "BORDER")
+            line:SetTexture("Interface\\Buttons\\WHITE8X8")
+            edges[names[i]] = line
+        end
+        frame._xiusModernEdges = edges
+    end
+    local p = px or 1
+    edges.top:ClearAllPoints()
+    edges.top:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+    edges.top:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    edges.top:SetHeight(p)
+    edges.bottom:ClearAllPoints()
+    edges.bottom:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+    edges.bottom:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    edges.bottom:SetHeight(p)
+    edges.left:ClearAllPoints()
+    edges.left:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+    edges.left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+    edges.left:SetWidth(p)
+    edges.right:ClearAllPoints()
+    edges.right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    edges.right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    edges.right:SetWidth(p)
+    return edges
+end
+
+local function SetModernEdgesVisible(frame, shown, r, g, b, a, px)
+    if not shown then
+        local edges = frame._xiusModernEdges
+        if edges then
+            for _, line in pairs(edges) do
+                line:Hide()
+            end
+        end
+        return
+    end
+    local edges = EnsureModernEdges(frame, px)
+    for _, line in pairs(edges) do
+        ThemePaintTex(line, r, g, b, a or 0.90)
+        line:Show()
+    end
+end
+
+local function SetClassicHeaderRibbon(frame, shown, titleText)
+    if not shown then
+        if frame._xiusClassicHeader then
+            frame._xiusClassicHeader:Hide()
+        end
+        return
+    end
+    local holder = frame._xiusClassicHeader
+    if not holder then
+        holder = CreateFrame("Frame", nil, frame)
+        holder:SetSize(256, 64)
+        holder:SetPoint("TOP", frame, "TOP", 0, 12)
+        local tex = holder:CreateTexture(nil, "OVERLAY")
+        tex:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
+        tex:SetAllPoints()
+        holder.bg = tex
+        local fs = holder:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        fs:SetPoint("TOP", holder, "TOP", 0, -14)
+        if NORMAL_FONT_COLOR then
+            fs:SetTextColor(NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b)
+        else
+            fs:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+        end
+        holder.titleFS = fs
+        frame._xiusClassicHeader = holder
+    end
+    holder:SetFrameLevel((frame:GetFrameLevel() or 1) + 2)
+    if titleText and titleText ~= "" then
+        holder.titleFS:SetText(titleText)
+    end
+    holder:Show()
+end
+
+function Lib:ApplyFrameTheme(frame, role, opts)
+    if type(frame) ~= "table" then
+        return false
+    end
+    local normRole = role or "compact"
+    if normRole == "window" then
+        normRole = "dialog"
+    elseif normRole == "hud" or normRole == "card" then
+        normRole = "compact"
+    end
+    local alphaOverride = type(opts) == "number" and opts or (type(opts) == "table" and opts.alpha or nil)
+    local titleText = type(opts) == "table" and opts.title or frame._xiusHeaderTitle
+    local goldBorder = type(opts) == "table" and opts.goldBorder or false
+    local darkBg = type(opts) == "table" and opts.darkBg or false
+    local classBorder = type(opts) == "table" and opts.classBorder == true
+    if titleText then
+        frame._xiusHeaderTitle = titleText
+    end
+    self._themedFrames[frame] = {
+        role = normRole,
+        opts = {
+            alpha = alphaOverride,
+            title = titleText,
+            goldBorder = goldBorder,
+            darkBg = darkBg,
+            classBorder = classBorder,
+        },
+    }
+    if InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected() then
+        return false
+    end
+
+    local classic = self:IsClassicTheme()
+    local br, bg, bb
+    if classBorder then
+        br, bg, bb = self:GetClassColor()
+    else
+        br, bg, bb = MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3]
+    end
+    local canBd = frame.SetBackdrop
+        and not (XiusCore and XiusCore.CanSkinFrame and not XiusCore:CanSkinFrame(frame))
+        and self:HasReadableSize(frame)
+
+    if classic then
+        SetModernEdgesVisible(frame, false)
+        if frame._xiusModernTitleStrip then
+            frame._xiusModernTitleStrip:Hide()
+        end
+        if frame._xiusModernBg then
+            frame._xiusModernBg:Hide()
+        end
+
+        if canBd then
+            self:GuardBackdrop(frame)
+            if normRole == "dialog" or normRole == "panel" then
+                frame:SetBackdrop({
+                    bgFile = darkBg and "Interface\\DialogFrame\\UI-DialogBox-Background-Dark"
+                        or "Interface\\DialogFrame\\UI-DialogBox-Background",
+                    edgeFile = goldBorder and "Interface\\DialogFrame\\UI-DialogBox-Gold-Border"
+                        or "Interface\\DialogFrame\\UI-DialogBox-Border",
+                    tile = true,
+                    tileSize = 32,
+                    edgeSize = 32,
+                    insets = { left = 8, right = 8, top = 8, bottom = 8 },
+                })
+                frame:SetBackdropColor(0, 0, 0, alphaOverride or 0.90)
+                frame:SetBackdropBorderColor(1, 1, 1, 1)
+            elseif normRole == "inset" then
+                frame:SetBackdrop({
+                    bgFile = "Interface\\Buttons\\WHITE8X8",
+                    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                    tile = true,
+                    tileSize = 16,
+                    edgeSize = 12,
+                    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+                })
+                frame:SetBackdropColor(0.05, 0.05, 0.05, alphaOverride or 0.65)
+                frame:SetBackdropBorderColor(CLASSIC_BORDER[1], CLASSIC_BORDER[2], CLASSIC_BORDER[3], 0.90)
+            else
+                -- "compact" / "tooltip"
+                frame:SetBackdrop({
+                    bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+                    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                    tile = true,
+                    tileSize = 16,
+                    edgeSize = 16,
+                    insets = { left = 4, right = 4, top = 4, bottom = 4 },
+                })
+                frame:SetBackdropColor(0, 0, 0, alphaOverride or 0.88)
+                frame:SetBackdropBorderColor(CLASSIC_BORDER[1], CLASSIC_BORDER[2], CLASSIC_BORDER[3], 1)
+            end
+        elseif XiusUI and XiusUI.Media and XiusUI.Media.Paint then
+            XiusUI.Media:Paint(frame, { 0.06, 0.05, 0.04, alphaOverride or 0.88 }, CLASSIC_BORDER)
+        end
+
+        if normRole == "dialog" and titleText and titleText ~= "" then
+            SetClassicHeaderRibbon(frame, true, titleText)
+        else
+            SetClassicHeaderRibbon(frame, false)
+        end
+        if frame._xiusTitleAccent then
+            frame._xiusTitleAccent:Hide()
+        end
+        return true
+    end
+
+    -- Blizzard Modern: flat dark-slate translucent surface + pixel-aligned 1px neutral metallic border (#4A4A50)
+    SetClassicHeaderRibbon(frame, false)
+    local px = self:GetPixelSize(frame)
+    local fillA = alphaOverride
+        or (normRole == "inset" and 0.62 or ((normRole == "dialog" or normRole == "panel") and 0.84 or 0.80))
+    local borderA = normRole == "inset" and 0.65 or MODERN_WINDOW_BORDER[4]
+
+    if canBd then
+        self:GuardBackdrop(frame)
+        frame:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = nil,
+            tile = false,
+            insets = { left = 0, right = 0, top = 0, bottom = 0 },
+        })
+        frame:SetBackdropColor(0.06, 0.06, 0.08, fillA)
+        if frame._xiusModernBg then
+            frame._xiusModernBg:Hide()
+        end
+    else
+        local bg = frame._xiusModernBg
+        if not bg then
+            bg = frame:CreateTexture(nil, "BACKGROUND", nil, -7)
+            bg:SetAllPoints()
+            frame._xiusModernBg = bg
+        end
+        ThemePaintTex(bg, 0.06, 0.06, 0.08, fillA)
+        bg:Show()
+    end
+
+    SetModernEdgesVisible(frame, true, br, bg, bb, borderA, px)
+    if normRole == "dialog" or normRole == "panel" then
+        local strip = frame._xiusModernTitleStrip
+        if not strip then
+            strip = frame:CreateTexture(nil, "OVERLAY")
+            strip:SetHeight(2)
+            strip:SetPoint("TOPLEFT", frame, "TOPLEFT", px, -px)
+            strip:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -px, -px)
+            frame._xiusModernTitleStrip = strip
+        end
+        ThemePaintTex(strip, br, bg, bb, 0.90)
+        strip:Show()
+    elseif frame._xiusModernTitleStrip then
+        frame._xiusModernTitleStrip:Hide()
+    end
+    if frame._xiusTitleAccent then
+        ThemePaintTex(frame._xiusTitleAccent, br, bg, bb, 0.85)
+        frame._xiusTitleAccent:Show()
+    end
+    return true
+end
+
+function Lib:ApplyTheme(frame, role, alphaOverride)
+    return self:ApplyFrameTheme(frame, role, alphaOverride)
+end
+
+function Lib:ApplyStatusBarTheme(bar)
+    if type(bar) ~= "table" then
+        return false
+    end
+    self._themedBars[bar] = true
+    local tex = self:IsClassicTheme() and "Interface\\TargetingFrame\\UI-StatusBar"
+        or "Interface\\Buttons\\WHITE8X8"
+    if bar.SetStatusBarTexture then
+        pcall(bar.SetStatusBarTexture, bar, tex)
+        return true
+    elseif bar.SetTexture then
+        pcall(bar.SetTexture, bar, tex)
+        return true
+    end
+    return false
+end
+
+function Lib:ApplyDividerTheme(tex)
+    if type(tex) ~= "table" then
+        return false
+    end
+    self._themedDividers[tex] = true
+    if self:IsClassicTheme() then
+        tex:SetTexture("Interface\\Common\\UI-TooltipDivider-Transparent")
+        tex:SetHeight(8)
+        tex:SetVertexColor(1.0, 0.88, 0.55, 0.85)
+    else
+        ThemePaintTex(tex, MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3], 0.55)
+        tex:SetHeight(1)
+    end
+    return true
+end
+
+function Lib:ApplySlotTheme(button)
+    if type(button) ~= "table" then
+        return false
+    end
+    self._themedSlots[button] = true
+    local classic = self:IsClassicTheme()
+    if classic then
+        SetModernEdgesVisible(button, false)
+        local bevel = button._xiusClassicSlot
+        if not bevel then
+            bevel = button:CreateTexture(nil, "OVERLAY")
+            bevel:SetTexture("Interface\\Buttons\\UI-Quickslot2")
+            bevel:SetPoint("CENTER", button, "CENTER", 0, -1)
+            button._xiusClassicSlot = bevel
+        end
+        local w = self:SafeNum(button:GetWidth(), 32) or 32
+        local h = self:SafeNum(button:GetHeight(), 32) or 32
+        bevel:SetSize(floor(w * 1.66 + 0.5), floor(h * 1.66 + 0.5))
+        bevel:Show()
+        if button.SetHighlightTexture then
+            pcall(button.SetHighlightTexture, button, "Interface\\Buttons\\ButtonHilight-Square", "ADD")
+        end
+        if button.SetPushedTexture then
+            pcall(button.SetPushedTexture, button, "Interface\\Buttons\\UI-Quickslot-Depress")
+        end
+    else
+        if button._xiusClassicSlot then
+            button._xiusClassicSlot:Hide()
+        end
+        local px = self:GetPixelSize(button)
+        SetModernEdgesVisible(button, true, MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3], 0.85, px)
+    end
+    return true
+end
+
+function Lib:ApplyWindowTheme()
+    local frame = self.frame
+    if not frame then
+        return
+    end
+    local classic = self:IsClassicTheme()
+    local px = self:GetPixelSize(frame)
+
+    if frame._xiusWindowBg then
+        local bg = frame._xiusWindowBg
+        if classic then
+            bg:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Background")
+            bg:SetVertexColor(0.95, 0.92, 0.88, 0.92)
+        elseif bg.SetGradient and CreateColor then
+            bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+            bg:SetVertexColor(1, 1, 1, 1)
+            pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(0.05, 0.04, 0.04, 0.84), CreateColor(0.09, 0.08, 0.07, 0.76))
+        else
+            ThemePaintTex(bg, 0.06, 0.06, 0.08, 0.82)
+        end
+    end
+
+    -- Classic stone border overlay vs Modern neutral dark-slate metallic 1px border (#4A4A50)
+    if classic then
+        SetModernEdgesVisible(frame, false)
+        if frame._xiusTitleAccent then
+            frame._xiusTitleAccent:Hide()
+        end
+        if frame._xiusTrimTop then
+            frame._xiusTrimTop:Hide()
+        end
+        if frame._xiusTrimBot then
+            frame._xiusTrimBot:Hide()
+        end
+        if not frame._xiusClassicBorder and BackdropTemplateMixin then
+            local cbFrame = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+            cbFrame:SetAllPoints(frame)
+            cbFrame:SetFrameLevel((frame:GetFrameLevel() or 1) + 1)
+            self:GuardBackdrop(cbFrame)
+            cbFrame:SetBackdrop({
+                bgFile = nil,
+                edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border",
+                tile = true,
+                tileSize = 32,
+                edgeSize = 32,
+                insets = { left = 8, right = 8, top = 8, bottom = 8 },
+            })
+            cbFrame:SetBackdropBorderColor(1, 1, 1, 1)
+            frame._xiusClassicBorder = cbFrame
+        end
+        if frame._xiusClassicBorder then
+            frame._xiusClassicBorder:Show()
+        end
+        SetClassicHeaderRibbon(frame, true, self:GetTitle())
+        if frame.XiusCoreTitle then frame.XiusCoreTitle:Hide() end
+        if frame.TitleText then frame.TitleText:Hide() end
+        if frame.TitleContainer and frame.TitleContainer.TitleText then frame.TitleContainer.TitleText:Hide() end
+    else
+        SetClassicHeaderRibbon(frame, false)
+        if frame._xiusClassicBorder then
+            frame._xiusClassicBorder:Hide()
+        end
+        self:PlaceWindowTitle()
+        local nr, ng, nb, na = MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3], MODERN_WINDOW_BORDER[4]
+        if frame._xiusNativeChrome then
+            -- SettingsFrameTemplate already draws a crisp metallic NineSlice border;
+            -- avoid stacking a second outer 1px line around it.
+            SetModernEdgesVisible(frame, false)
+        else
+            SetModernEdgesVisible(frame, true, nr, ng, nb, na, px)
+            if frame.SetBackdropBorderColor then
+                pcall(frame.SetBackdropBorderColor, frame, nr, ng, nb, na)
+            end
+        end
+        if frame._xiusTitleAccent then
+            ThemePaintTex(frame._xiusTitleAccent, nr, ng, nb, 0.85)
+            frame._xiusTitleAccent:Show()
+        end
+        if frame._xiusTrimTop then
+            frame._xiusTrimTop:Hide()
+        end
+        if frame._xiusTrimBot then
+            frame._xiusTrimBot:Hide()
+        end
+    end
+
+    if self.sideButtons then
+        for _, tab in pairs(self.sideButtons) do
+            if tab and tab.mark then
+                ThemePaintTex(tab.mark, GOLD[1], GOLD[2], GOLD[3], 1)
+            end
+        end
+    end
+end
+
+function Lib:SetTheme(theme)
+    local norm = self:NormalizeTheme(theme)
+    if type(XiusCoreDB) ~= "table" then
+        XiusCoreDB = {}
+    end
+    if type(XiusCoreDB.general) ~= "table" then
+        XiusCoreDB.general = {}
+    end
+    XiusCoreDB.general.uiTheme = norm
+    self:ApplyWindowTheme()
+    for f, info in pairs(self._themedFrames) do
+        if type(f) == "table" and type(info) == "table" then
+            pcall(self.ApplyFrameTheme, self, f, info.role, info.opts)
+        end
+    end
+    for bar in pairs(self._themedBars) do
+        if type(bar) == "table" then
+            pcall(self.ApplyStatusBarTheme, self, bar)
+        end
+    end
+    for div in pairs(self._themedDividers) do
+        if type(div) == "table" then
+            pcall(self.ApplyDividerTheme, self, div)
+        end
+    end
+    for slot in pairs(self._themedSlots) do
+        if type(slot) == "table" then
+            pcall(self.ApplySlotTheme, self, slot)
+        end
+    end
+    for _, fn in pairs(self.themeCallbacks) do
+        pcall(fn, norm)
+    end
+    if self.ApplySearch then
+        pcall(self.ApplySearch, self)
+    end
+end
+
+function Lib:GetClassColor()
+    if XiusUI and XiusUI.Media and XiusUI.Media.GetClassColor then
+        return XiusUI.Media:GetClassColor(GOLD[1], GOLD[2], GOLD[3])
+    end
+    if UnitClass then
+        local _, classFile = UnitClass("player")
+        if type(classFile) == "string" and classFile ~= "" then
+            local tbl = CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS
+            local c = tbl and tbl[classFile]
+            if c and type(c.r) == "number" and type(c.g) == "number" and type(c.b) == "number" then
+                return c.r, c.g, c.b
+            end
+        end
+    end
+    return GOLD[1], GOLD[2], GOLD[3]
+end
 
 local function IsSecretBackdropMetric(frame)
     if type(frame) ~= "table" then
@@ -135,42 +682,7 @@ function Lib:GuardBackdrop(frame)
 end
 
 function Lib:ApplyDarkBackdrop(frame, withGoldBorder)
-    if type(frame) ~= "table" then
-        return false
-    end
-    -- Never backdrop GameTooltip or a secret-sized / opposing-anchored Blizzard widget.
-    if (XiusCore and XiusCore.CanSkinFrame and not XiusCore:CanSkinFrame(frame))
-        or not self:HasReadableSize(frame) then
-        if XiusUI and XiusUI.Media and XiusUI.Media.Paint then
-            XiusUI.Media:Paint(frame)
-        end
-        return false
-    end
-    if not frame.SetBackdrop then
-        if XiusUI and XiusUI.Media and XiusUI.Media.Paint then
-            XiusUI.Media:Paint(frame)
-        end
-        return false
-    end
-    self:GuardBackdrop(frame)
-    local gold = self.GOLD or GOLD
-    local charcoal = self.CHARCOAL
-    frame:SetBackdrop({
-        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        tile = true,
-        tileSize = 32,
-        edgeSize = withGoldBorder and 12 or 10,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    if withGoldBorder then
-        frame:SetBackdropColor(charcoal[1], charcoal[2], charcoal[3], charcoal[4] or 0.94)
-        frame:SetBackdropBorderColor(gold[1], gold[2], gold[3], 0.90)
-    else
-        frame:SetBackdropColor(0.06, 0.06, 0.08, 0.95)
-        frame:SetBackdropBorderColor(0.82, 0.66, 0.26, 0.90)
-    end
-    return true
+    return self:ApplyTheme(frame, withGoldBorder and "dialog" or "hud")
 end
 local CRIMSON = { 196 / 255, 30 / 255, 58 / 255, 1 }
 -- Selected-uninstalled sidebar: cool slate so missing addons still read as active.
@@ -266,6 +778,24 @@ Lib.catalog = {
         order = 56,
         description = "Unified single-frame bank combining all bank slots and bags with live search, bag highlighting, sorting, and offline viewing. Type /xbank.",
         addon = "XiusOneBank",
+    },
+    Auction = {
+        id = "Auction",
+        menuTitle = "Auction",
+        title = "Xius Auction",
+        group = "Utilities & System",
+        order = 57,
+        description = "Live per-item auction prices, undercut posting, buy, and cancel tools. Type /xa.",
+        addon = "XiusAuction",
+    },
+    Guide = {
+        id = "Guide",
+        menuTitle = "Guide",
+        title = "Xius Guide",
+        group = "Utilities & System",
+        order = 58,
+        description = "Unified 3-mode leveling guide (Solo Fast, Group / Dungeon, Completionist) with shared GPS routing. Type /xguide.",
+        addon = "XiusGuide",
     },
     Debug = {
         id = "Debug",
@@ -393,7 +923,7 @@ Lib.catalog = {
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Usage", "Profiles" } },
     { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead", "BuffTracker", "Frames" } },
-    { title = "Utilities & System", ids = { "QoL", "Maps", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "GearSet", "OneBank", "KillStreak", "SpellUpgrade" } },
+    { title = "Utilities & System", ids = { "QoL", "Maps", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "GearSet", "OneBank", "Auction", "Guide", "KillStreak", "SpellUpgrade" } },
     { title = "Info", ids = { "About" } },
 }
 
@@ -500,6 +1030,8 @@ local TITLE_BY_ID = {
     SpellUpgrade = "Spell Upgrade",
     SpellRanks = "Spell Upgrade",
     Maps = "Maps",
+    Guide = "Guide",
+    Auction = "Auction",
     Quest = "Quality of Life",
     General = "General",
 }
@@ -1207,8 +1739,8 @@ local function WidgetAPI(parent)
         explicitSubTabs = false,
         discoveredSubTabs = {},
     }
-    local LABEL_R, LABEL_G, LABEL_B = 0.92, 0.92, 0.94
-    local HELP_R, HELP_G, HELP_B = 0.62, 0.64, 0.68
+    local LABEL_R, LABEL_G, LABEL_B = 1.0, 1.0, 1.0
+    local HELP_R, HELP_G, HELP_B = 0.50, 0.50, 0.50
 
     local function Paint(texture, r, g, b, a)
         if texture.SetColorTexture then
@@ -1241,8 +1773,9 @@ local function WidgetAPI(parent)
         row:EnableMouse(true)
         if not row.isSection then
             local searchHover = row:CreateTexture(nil, "BACKGROUND")
-            searchHover:SetPoint("TOPLEFT", row, "TOPLEFT", 12, 0)
-            searchHover:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -12, 1)
+            local inset = row.gridHalf and 2 or 12
+            searchHover:SetPoint("TOPLEFT", row, "TOPLEFT", inset, 0)
+            searchHover:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -inset, 1)
             Paint(searchHover, 0.22, 0.18, 0.08, 0.38)
             searchHover:Hide()
             row.searchHover = searchHover
@@ -1258,8 +1791,14 @@ local function WidgetAPI(parent)
             end)
         end
         row:SetScript("OnMouseUp", function(self, mouseButton)
-            if mouseButton == "LeftButton" and (Lib.query or "") ~= "" and self.subTab then
-                Lib:ActivateSearchResultRow(self)
+            if mouseButton == "LeftButton" then
+                if self.checkButton and self.checkButton.Click and self.gridHalf then
+                    self.checkButton:Click()
+                    return
+                end
+                if (Lib.query or "") ~= "" and self.subTab then
+                    Lib:ActivateSearchResultRow(self)
+                end
             end
         end)
         api.rows[#api.rows + 1] = row
@@ -1286,11 +1825,10 @@ local function WidgetAPI(parent)
         fs:SetTextColor(0.95, 0.78, 0.28)
         row.sectionFS = fs
         local line = row:CreateTexture(nil, "ARTWORK")
-        line:SetHeight(1)
-        line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 16, 2)
-        line:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -16, 2)
-        Paint(line, 0.40, 0.32, 0.14, 0.55)
-        Track(row, 28, tabTitle or tabId or "")
+        line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 14, 1)
+        line:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -14, 1)
+        Lib:ApplyDividerTheme(line)
+        Track(row, 24, tabTitle or tabId or "")
         row:Hide()
         return row
     end
@@ -1340,31 +1878,36 @@ local function WidgetAPI(parent)
     end
     api.AddSubTab = api.SubTab
 
-    local function RowDivider(row)
+    local function RowDivider(row, isHalf)
         local line = row:CreateTexture(nil, "BORDER")
         line:SetHeight(1)
-        line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 16, 0)
-        line:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -16, 0)
-        Paint(line, 0.28, 0.24, 0.16, 0.4)
+        local pad = isHalf and 2 or 14
+        line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", pad, 0)
+        line:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -pad, 0)
+        Paint(line, 0.28, 0.24, 0.16, isHalf and 0.14 or 0.20)
     end
 
-    local function AnchorRight(widget, row, width, height)
+    local function AnchorRight(widget, row, width, height, rightPad)
         widget:SetSize(width, height)
         widget:ClearAllPoints()
-        widget:SetPoint("RIGHT", row, "RIGHT", -24, 0)
+        widget:SetPoint("RIGHT", row, "RIGHT", -(rightPad or 16), 0)
     end
 
-    local function TextWidth(row, controlWidth)
-        local host = Lib:SafeNum(row:GetWidth())
-        if not host or host < 120 then
+    local function TextWidth(row, controlWidth, explicitHostWidth)
+        local ctrlW = type(controlWidth) == "number" and controlWidth or 0
+        local host = (type(explicitHostWidth) == "number" and explicitHostWidth) or Lib:SafeNum(row:GetWidth())
+        if type(host) ~= "number" or host < 100 then
             host = Lib:SafeNum(parent:GetWidth())
         end
-        if not host or host < 120 then
+        if type(host) ~= "number" or host < 100 then
             host = 520
         end
-        local width = host - 16 - 24 - (controlWidth or 0) - 24
-        if width < 80 then
-            width = 80
+        local padL = row.gridHalf and 4 or 14
+        local padR = row.gridHalf and 6 or 16
+        local gap = (ctrlW > 0) and 12 or 0
+        local width = host - padL - padR - ctrlW - gap
+        if width < 64 then
+            width = 64
         end
         return width
     end
@@ -1389,21 +1932,25 @@ local function WidgetAPI(parent)
         return lines * 12
     end
 
-    local function StyleCaption(row, label, tip, controlWidth)
+    local function StyleCaption(row, label, tip, controlWidth, showInlineHelp)
         row.controlWidth = controlWidth or 0
+        local padL = row.gridHalf and 4 or 14
         local caption = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         local font, _, flags = caption:GetFont()
         if font then
-            caption:SetFont(font, 12, flags or "")
+            caption:SetFont(font, 11.5, flags or "")
         end
         caption:SetTextColor(LABEL_R, LABEL_G, LABEL_B)
         caption:SetJustifyH("LEFT")
-        caption:SetWordWrap(true)
+        caption:SetWordWrap(not row.gridHalf)
+        if row.gridHalf and caption.SetMaxLines then
+            pcall(caption.SetMaxLines, caption, 1)
+        end
         caption:SetText(label or "")
-        caption:SetPoint("TOPLEFT", row, "TOPLEFT", 16, -8)
         row.caption = caption
-        local help = tip or ""
-        if help ~= "" then
+        local help = (showInlineHelp == true) and (tip or "") or ""
+        if help ~= "" and not row.gridHalf then
+            caption:SetPoint("TOPLEFT", row, "TOPLEFT", padL, -5)
             local sub = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             local subFont, _, subFlags = sub:GetFont()
             if subFont then
@@ -1415,17 +1962,30 @@ local function WidgetAPI(parent)
             sub:SetTextColor(HELP_R, HELP_G, HELP_B)
             sub:SetText(help)
             row.helpText = sub
+        else
+            caption:SetPoint("LEFT", row, "LEFT", padL, 0)
         end
-        local function Reflow()
-            local width = TextWidth(row, row.controlWidth)
+        local function Reflow(self, explicitW)
+            local hostW = type(explicitW) == "number" and explicitW or (type(self) == "number" and self or nil)
+            local width = TextWidth(row, row.controlWidth, hostW)
             caption:SetWidth(width)
+            if row.gridHalf then
+                row.rowHeight = 24
+                row:SetHeight(24)
+                return
+            end
             local descHeight = 0
             if row.helpText then
                 row.helpText:SetWidth(width)
-                descHeight = MeasuredHeight(row.helpText)
+                descHeight = MeasuredHeight(row.helpText) or 0
             end
-            local labelHeight = MeasuredHeight(caption)
-            local height = math.max(32, 20 + (descHeight > 0 and (descHeight + 8) or 0)) + 10
+            local labelHeight = MeasuredHeight(caption) or 0
+            local height
+            if descHeight > 0 then
+                height = math.max(30, 18 + descHeight + 8)
+            else
+                height = 26
+            end
             if labelHeight > 16 then
                 height = height + (labelHeight - 14)
             end
@@ -1433,50 +1993,52 @@ local function WidgetAPI(parent)
             row:SetHeight(height)
         end
         row.Reflow = Reflow
-        Reflow()
+        Reflow(row)
         return row.rowHeight
     end
 
-    function api:AddSection(text)
+    function api:AddSection(text, tip)
         self.currentSectionTitle = text or ""
         local pageTitle = self.pageTitle or ""
         if not self.currentSubTab and pageTitle ~= "" and string.lower(text or "") == string.lower(pageTitle) then
             return nil
         end
-        local gap = self.sawSection and 16 or 0
+        local gap = self.sawSection and 12 or 2
         self.sawSection = true
         local row = CreateFrame("Frame", nil, self.parent)
         row.isSection = true
         local raw = string.upper(text or "")
         row.rawSectionText = raw
         local fs = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        fs:SetPoint("TOPLEFT", row, "TOPLEFT", 16, -gap)
+        fs:SetPoint("TOPLEFT", row, "TOPLEFT", 14, -gap)
         fs:SetText(raw)
         local font, _, flags = fs:GetFont()
         if font then
-            fs:SetFont(font, 12, flags or "")
+            fs:SetFont(font, 11.5, flags or "")
         end
         fs:SetTextColor(1.0, 0.82, 0.0)
         if fs.SetShadowColor then pcall(fs.SetShadowColor, fs, 0, 0, 0, 1) end
         if fs.SetShadowOffset then pcall(fs.SetShadowOffset, fs, 1, -1) end
         row.sectionFS = fs
         local line = row:CreateTexture(nil, "ARTWORK")
-        line:SetHeight(1)
-        line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 16, 2)
-        line:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -16, 2)
-        Paint(line, 0.72, 0.58, 0.22, 0.65)
+        line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 14, 1)
+        line:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -14, 1)
+        Lib:ApplyDividerTheme(line)
         self.currentSectionRow = row
-        return Track(row, gap + 24, text)
+        if tip and tip ~= "" then
+            Tip(row, text, tip)
+        end
+        return Track(row, gap + 20, text)
     end
 
-    function api:AddNote(text)
+    function api:AddNote(text, tip)
         local getter = type(text) == "function" and text or function()
             return text
         end
         local row = CreateFrame("Frame", nil, self.parent)
         local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        fs:SetPoint("TOPLEFT", row, "TOPLEFT", 16, -2)
-        fs:SetPoint("RIGHT", row, "RIGHT", -16, 0)
+        fs:SetPoint("TOPLEFT", row, "TOPLEFT", 14, -1)
+        fs:SetPoint("RIGHT", row, "RIGHT", -14, 0)
         fs:SetJustifyH("LEFT")
         fs:SetWordWrap(true)
         fs:SetTextColor(HELP_R, HELP_G, HELP_B)
@@ -1485,22 +2047,31 @@ local function WidgetAPI(parent)
         function row:Refresh()
             fs:SetText(getter() or "")
         end
-        local height = 22
-        local len = string.len(shown)
-        if len > 160 then
-            height = 48
-        elseif len > 90 then
-            height = 34
-        elseif len > 40 then
-            height = 26
+        local lineCount = 1
+        for _ in string.gmatch(shown, "\n") do
+            lineCount = lineCount + 1
+        end
+        local height = lineCount > 1 and (lineCount * 15 + 4) or 18
+        if lineCount == 1 then
+            local len = string.len(shown)
+            if len > 160 then
+                height = 42
+            elseif len > 90 then
+                height = 28
+            elseif len > 65 then
+                height = 22
+            end
+        end
+        if tip and tip ~= "" then
+            Tip(row, shown, tip)
         end
         return Track(row, height, shown)
     end
 
-    function api:AddCheckbox(label, get, set, tip)
+    function api:AddCheckbox(label, get, set, tip, opts)
+        local isHalf = not (type(opts) == "table" and opts.width == "full")
         local row = CreateFrame("Frame", nil, self.parent)
-        local rowHeight = StyleCaption(row, label, tip, 24)
-        RowDivider(row)
+        row.gridHalf = isHalf
         local box
         local templates = { "UICheckButtonTemplate", "SettingsCheckboxTemplate" }
         for i = 1, #templates do
@@ -1516,11 +2087,42 @@ local function WidgetAPI(parent)
         if not box then
             box = CreateFrame("CheckButton", nil, row)
         end
-        AnchorRight(box, row, 24, 24)
+        box:SetSize(22, 22)
         if box.Text then
             box.Text:Hide()
         end
         row.checkButton = box
+
+        local rowHeight
+        if isHalf then
+            box:ClearAllPoints()
+            box:SetPoint("LEFT", row, "LEFT", 2, 0)
+            local caption = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            local font, _, flags = caption:GetFont()
+            if font then
+                caption:SetFont(font, 11.5, flags or "")
+            end
+            caption:SetTextColor(LABEL_R, LABEL_G, LABEL_B)
+            caption:SetJustifyH("LEFT")
+            caption:SetWordWrap(false)
+            if caption.SetMaxLines then
+                pcall(caption.SetMaxLines, caption, 1)
+            end
+            caption:SetPoint("LEFT", box, "RIGHT", 5, 0)
+            caption:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+            caption:SetText(label or "")
+            row.caption = caption
+            row.rowHeight = 24
+            row:SetHeight(24)
+            rowHeight = 24
+            RowDivider(row, true)
+        else
+            local inlineDesc = type(opts) == "table" and opts.inlineDesc == true
+            rowHeight = StyleCaption(row, label, tip, 24, inlineDesc)
+            RowDivider(row, false)
+            AnchorRight(box, row, 22, 22, 16)
+        end
+
         function row:Refresh()
             box:SetChecked(get and get() and true or false)
         end
@@ -1539,12 +2141,16 @@ local function WidgetAPI(parent)
         return Track(row, rowHeight, (label or "") .. " " .. (tip or ""))
     end
 
-    function api:AddDropdown(label, items, get, set, tip)
+    function api:AddDropdown(label, items, get, set, tip, opts)
+        local isHalf = (type(opts) == "table" and opts.width == "half") and true or false
+        local inlineDesc = type(opts) == "table" and opts.inlineDesc == true
+        local ctrlW = isHalf and 126 or 210
         local row = CreateFrame("Frame", nil, self.parent)
-        local rowHeight = StyleCaption(row, label, tip, 220)
-        RowDivider(row)
+        row.gridHalf = isHalf
+        local rowHeight = StyleCaption(row, label, tip, ctrlW, inlineDesc)
+        RowDivider(row, isHalf)
         local button = CreateFrame("Button", nil, row, BackdropTemplateMixin and "BackdropTemplate" or nil)
-        AnchorRight(button, row, 220, 24)
+        AnchorRight(button, row, ctrlW, 22, isHalf and 4 or 16)
         Lib:GuardBackdrop(button)
         if not Lib:ApplyDarkBackdrop(button, false) then
             local bg = button:CreateTexture(nil, "BACKGROUND")
@@ -1570,9 +2176,11 @@ local function WidgetAPI(parent)
         chevronHl:SetTexture("Interface\\Buttons\\UI-Common-MouseHilight")
         chevronHl:SetBlendMode("ADD")
         local function Caption(value)
-            for i = 1, #(items or {}) do
-                if items[i].value == value then
-                    return items[i].text or tostring(value)
+            if type(items) == "table" then
+                for i = 1, #items do
+                    if items[i].value == value then
+                        return items[i].text or tostring(value)
+                    end
                 end
             end
             return tostring(value or "")
@@ -1618,7 +2226,7 @@ local function WidgetAPI(parent)
                 Lib.menuPool = menu
             end
             menu:SetFrameLevel((button:GetFrameLevel() or 1) + 50)
-            local count = #(items or {})
+            local count = type(items) == "table" and #items or 0
             menu:SetSize(220, max(28, count * 22 + 8))
             menu:ClearAllPoints()
             menu:SetPoint("TOPRIGHT", button, "BOTTOMRIGHT", 0, -2)
@@ -1628,7 +2236,8 @@ local function WidgetAPI(parent)
             end
             local selected = get and get() or nil
             for i = 1, count do
-                local item = items[i]
+                local item = items and items[i]
+                if item then
                 local chosen = item.value == selected
                 local choice = choices[i]
                 if not choice then
@@ -1680,6 +2289,7 @@ local function WidgetAPI(parent)
                     Lib:CloseDropdownMenu()
                 end)
                 choice:Show()
+                end
             end
             local catcher = Lib.menuCatcher
             if not catcher then
@@ -1725,16 +2335,22 @@ local function WidgetAPI(parent)
         end)
         row:Refresh()
         Tip(button, label, tip)
+        Tip(row, label, tip)
         return Track(row, rowHeight, (label or "") .. " " .. (tip or ""))
     end
 
-    function api:AddSlider(label, minV, maxV, step, get, set, tip)
+    function api:AddSlider(label, minV, maxV, step, get, set, tip, opts)
         local minimum = tonumber(minV) or 0
         local maximum = tonumber(maxV) or 1
         local stride = tonumber(step) or 1
+        local isHalf = (type(opts) == "table" and opts.width == "half") and true or false
+        local inlineDesc = type(opts) == "table" and opts.inlineDesc == true
+        local barW = isHalf and 76 or 120
+        local ctrlW = isHalf and 156 or 212
         local row = CreateFrame("Frame", nil, self.parent)
-        local rowHeight = StyleCaption(row, label, tip, 220)
-        RowDivider(row)
+        row.gridHalf = isHalf
+        local rowHeight = StyleCaption(row, label, tip, ctrlW, inlineDesc)
+        RowDivider(row, isHalf)
 
         local function Format(value)
             if stride < 1 then
@@ -1744,14 +2360,14 @@ local function WidgetAPI(parent)
         end
 
         local readout = CreateFrame("EditBox", nil, row)
-        readout:SetSize(52, 18)
+        readout:SetSize(isHalf and 40 or 50, 18)
         readout:SetAutoFocus(false)
         readout:SetMaxLetters(8)
         readout:SetJustifyH("RIGHT")
         if GameFontHighlightSmall then
             readout:SetFontObject(GameFontHighlightSmall)
         end
-        readout:SetPoint("RIGHT", row, "RIGHT", -24, 0)
+        readout:SetPoint("RIGHT", row, "RIGHT", isHalf and -4 or -16, 0)
 
         local slider
         local control
@@ -1767,8 +2383,8 @@ local function WidgetAPI(parent)
             if pcall(control.Init, control, initial, minimum, maximum, steps) then
                 slider = control.Slider
                 slider:ClearAllPoints()
-                slider:SetPoint("RIGHT", readout, "LEFT", -28, 0)
-                slider:SetWidth(120)
+                slider:SetPoint("RIGHT", readout, "LEFT", -24, 0)
+                slider:SetWidth(barW)
                 slider:SetHeight(16)
                 if control.Back then
                     control.Back:ClearAllPoints()
@@ -1821,8 +2437,8 @@ local function WidgetAPI(parent)
                 slider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
             end
             slider:ClearAllPoints()
-            slider:SetPoint("RIGHT", readout, "LEFT", -28, 0)
-            slider:SetSize(120, 17)
+            slider:SetPoint("RIGHT", readout, "LEFT", -24, 0)
+            slider:SetSize(barW, 17)
             if slider.Low then slider.Low:Hide() end
             if slider.High then slider.High:Hide() end
             if slider.Text then slider.Text:Hide() end
@@ -1926,8 +2542,9 @@ local function WidgetAPI(parent)
             readout:SetText(Format(value))
         end
         row:Refresh()
+        Tip(slider, label, tip)
         Tip(row, label, tip)
-        return Track(row, math.max(36, rowHeight), (label or "") .. " " .. (tip or ""))
+        return Track(row, math.max(isHalf and 24 or 28, rowHeight), (label or "") .. " " .. (tip or ""))
     end
 
     function api:AddButton(label, onClick)
@@ -1935,7 +2552,7 @@ local function WidgetAPI(parent)
         local button = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
         local height = label == "Prune / Reset Character Gold Data" and 24 or 22
         button:SetSize(label == "Prune / Reset Character Gold Data" and 245 or 180, height)
-        button:SetPoint("RIGHT", row, "RIGHT", -24, 0)
+        button:SetPoint("RIGHT", row, "RIGHT", -16, 0)
         button:SetText(label or "")
         if button.GetTextWidth then
             local textW = Lib:SafeNum(button:GetTextWidth(), 0) or 0
@@ -1969,17 +2586,18 @@ local function WidgetAPI(parent)
                 Lib:ActivateSearchResultRow(row)
             end
         end)
-        return Track(row, 30, label)
+        return Track(row, 26, label)
     end
 
-    function api:AddButtonRow(label, buttonText, onClick, tip)
+    function api:AddButtonRow(label, buttonText, onClick, tip, opts)
+        local inlineDesc = type(opts) == "table" and opts.inlineDesc == true
         local row = CreateFrame("Frame", nil, self.parent)
         local button = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
         button:SetSize(140, 22)
         button:SetText(buttonText or label or "Open")
         local textW = button.GetTextWidth and (button:GetTextWidth() or 0) or 0
         local btnW = math.max(120, math.ceil(textW + 28))
-        local rowHeight = StyleCaption(row, label, tip, btnW)
+        local rowHeight = StyleCaption(row, label, tip, btnW, inlineDesc)
         RowDivider(row)
         AnchorRight(button, row, btnW, 22)
         button:SetScript("OnClick", function(...)
@@ -2073,12 +2691,12 @@ local function WidgetAPI(parent)
                 if previous then
                     built[i]:SetPoint("RIGHT", previous, "LEFT", -gap, 0)
                 else
-                    built[i]:SetPoint("RIGHT", row, "RIGHT", -24, 0)
+                    built[i]:SetPoint("RIGHT", row, "RIGHT", -16, 0)
                 end
                 previous = built[i]
             end
         end
-        return Track(row, math.max(32, groupHeight + 8), table.concat(search, " "))
+        return Track(row, math.max(26, groupHeight + 4), table.concat(search, " "))
     end
 
     function api:AddRow(spec)
@@ -2097,14 +2715,14 @@ local function WidgetAPI(parent)
     function api:Note(text)
         return self:AddNote(text)
     end
-    function api:Checkbox(label, get, set, tip)
-        return self:AddCheckbox(label, get, set, tip)
+    function api:Checkbox(label, get, set, tip, opts)
+        return self:AddCheckbox(label, get, set, tip, opts)
     end
-    function api:Dropdown(label, items, get, set, tip)
-        return self:AddDropdown(label, items, get, set, tip)
+    function api:Dropdown(label, items, get, set, tip, opts)
+        return self:AddDropdown(label, items, get, set, tip, opts)
     end
-    function api:Slider(label, minV, maxV, step, get, set, tip)
-        return self:AddSlider(label, minV, maxV, step, get, set, tip)
+    function api:Slider(label, minV, maxV, step, get, set, tip, opts)
+        return self:AddSlider(label, minV, maxV, step, get, set, tip, opts)
     end
     function api:Button(label, onClick)
         return self:AddButton(label, onClick)
@@ -2115,10 +2733,14 @@ local function WidgetAPI(parent)
     function api:Row(spec)
         return self:AddRow(spec)
     end
-    function api:AddEditBox(label, get, set, tip)
+    function api:AddEditBox(label, get, set, tip, opts)
+        local isHalf = (type(opts) == "table" and opts.width == "half") and true or false
+        local inlineDesc = type(opts) == "table" and opts.inlineDesc == true
+        local boxW = isHalf and 112 or 180
         local row = CreateFrame("Frame", nil, self.parent)
-        local rowHeight = StyleCaption(row, label, tip, 180)
-        RowDivider(row)
+        row.gridHalf = isHalf
+        local rowHeight = StyleCaption(row, label, tip, boxW, inlineDesc)
+        RowDivider(row, isHalf)
         local box
         local ok = pcall(function()
             box = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
@@ -2126,8 +2748,8 @@ local function WidgetAPI(parent)
         if not ok or not box then
             box = CreateFrame("EditBox", nil, row)
         end
-        box:SetSize(180, 20)
-        box:SetPoint("RIGHT", row, "RIGHT", -24, 0)
+        box:SetSize(boxW, 20)
+        box:SetPoint("RIGHT", row, "RIGHT", isHalf and -4 or -16, 0)
         box:SetAutoFocus(false)
         box:SetMaxLetters(80)
         if GameFontHighlightSmall then
@@ -2162,17 +2784,21 @@ local function WidgetAPI(parent)
             end
         end
         Tip(box, label, tip)
+        Tip(row, label, tip)
         return Track(row, rowHeight, (label or "") .. " " .. (tip or ""))
     end
-    function api:EditBox(label, get, set, tip)
-        return self:AddEditBox(label, get, set, tip)
+    function api:EditBox(label, get, set, tip, opts)
+        return self:AddEditBox(label, get, set, tip, opts)
     end
-    function api:AddColorPicker(label, get, set, tip)
+    function api:AddColorPicker(label, get, set, tip, opts)
+        local isHalf = not (type(opts) == "table" and opts.width == "full")
+        local inlineDesc = type(opts) == "table" and opts.inlineDesc == true
         local row = CreateFrame("Frame", nil, self.parent)
-        local rowHeight = StyleCaption(row, label, tip, 28)
-        RowDivider(row)
+        row.gridHalf = isHalf
+        local rowHeight = StyleCaption(row, label, tip, 26, inlineDesc)
+        RowDivider(row, isHalf)
         local swatch = CreateFrame("Button", nil, row, BackdropTemplateMixin and "BackdropTemplate" or nil)
-        AnchorRight(swatch, row, 22, 22)
+        AnchorRight(swatch, row, 20, 20, isHalf and 4 or 16)
         Lib:GuardBackdrop(swatch)
         local swatchBg
         if Lib:HasReadableSize(swatch) and swatch.SetBackdrop then
@@ -2268,9 +2894,130 @@ local function WidgetAPI(parent)
         Tip(row, label, tip)
         return Track(row, rowHeight, (label or "") .. " " .. (tip or ""))
     end
-    function api:ColorPicker(label, get, set, tip)
-        return self:AddColorPicker(label, get, set, tip)
+    function api:ColorPicker(label, get, set, tip, opts)
+        return self:AddColorPicker(label, get, set, tip, opts)
     end
+    function api:AddCompactPair(leftText, rightText, opts)
+        local isHalf = not (type(opts) == "table" and opts.width == "full")
+        local row = CreateFrame("Frame", nil, self.parent)
+        row.gridHalf = isHalf
+        row.compactRow = true
+        local h = (type(opts) == "table" and type(opts.height) == "number") and opts.height or 16
+        if type(opts) == "table" and opts.alt then
+            local bg = row:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints()
+            Paint(bg, 0.14, 0.13, 0.11, 0.26)
+        end
+        local rightFS = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local rFont, _, rFlags = rightFS:GetFont()
+        if rFont then
+            rightFS:SetFont(rFont, 11, rFlags or "")
+        end
+        rightFS:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+        rightFS:SetJustifyH("RIGHT")
+        rightFS:SetWordWrap(false)
+        rightFS:SetTextColor(0.95, 0.92, 0.82)
+        rightFS:SetText(rightText or "")
+        row.rightFS = rightFS
+
+        local leftFS = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local lFont, _, lFlags = leftFS:GetFont()
+        if lFont then
+            leftFS:SetFont(lFont, 11, lFlags or "")
+        end
+        leftFS:SetPoint("LEFT", row, "LEFT", 4, 0)
+        leftFS:SetPoint("RIGHT", rightFS, "LEFT", -6, 0)
+        leftFS:SetJustifyH("LEFT")
+        leftFS:SetWordWrap(false)
+        if leftFS.SetMaxLines then
+            pcall(leftFS.SetMaxLines, leftFS, 1)
+        end
+        leftFS:SetTextColor(LABEL_R, LABEL_G, LABEL_B)
+        leftFS:SetText(leftText or "")
+        row.caption = leftFS
+        if type(opts) == "table" and opts.tip and opts.tip ~= "" then
+            Tip(row, leftText, opts.tip)
+        end
+        return Track(row, h, (leftText or "") .. " " .. (rightText or ""))
+    end
+
+    function api:AddCompactTable(columns, rowsData, opts)
+        local lineH = (type(opts) == "table" and type(opts.lineHeight) == "number") and opts.lineHeight or 15
+        local lineGap = (type(opts) == "table" and type(opts.lineGap) == "number") and opts.lineGap or 2
+        local stepH = lineH + lineGap
+        local count = type(rowsData) == "table" and #rowsData or 0
+        local row = CreateFrame("Frame", nil, self.parent)
+        row.compactRow = true
+        local cells = {}
+        local searchParts = {}
+        for r = 1, count do
+            local rdata = rowsData[r]
+            local yOff = -((r - 1) * stepH)
+            if r % 2 == 0 then
+                local bg = row:CreateTexture(nil, "BACKGROUND")
+                bg:SetPoint("TOPLEFT", row, "TOPLEFT", 14, yOff)
+                bg:SetPoint("TOPRIGHT", row, "TOPRIGHT", -14, yOff)
+                bg:SetHeight(lineH)
+                Paint(bg, 0.14, 0.13, 0.11, 0.24)
+            end
+            local rowCells = {}
+            for c = 1, #columns do
+                local colSpec = columns[c]
+                local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                local fName, _, fFlags = fs:GetFont()
+                if fName then
+                    fs:SetFont(fName, 11, fFlags or "")
+                end
+                fs:SetJustifyH(colSpec.align or "LEFT")
+                fs:SetWordWrap(false)
+                if fs.SetMaxLines then
+                    pcall(fs.SetMaxLines, fs, 1)
+                end
+                if colSpec.color then
+                    fs:SetTextColor(colSpec.color[1], colSpec.color[2], colSpec.color[3])
+                else
+                    fs:SetTextColor(LABEL_R, LABEL_G, LABEL_B)
+                end
+                local val = (type(rdata) == "table" and rdata[c]) or ""
+                fs:SetText(val)
+                if val ~= "" then
+                    searchParts[#searchParts + 1] = val
+                end
+                rowCells[c] = fs
+            end
+            cells[r] = rowCells
+        end
+        local totalH = math.max(lineH, count * stepH)
+        row.rowHeight = totalH
+        local function Reflow(self, explicitW)
+            local hostW = type(explicitW) == "number" and explicitW or (type(self) == "number" and self or nil)
+            if type(hostW) ~= "number" or hostW < 200 then
+                hostW = Lib:SafeNum(parent:GetWidth(), 560) or 560
+            end
+            local innerW = math.max(240, hostW - 28)
+            for r = 1, #cells do
+                local yOff = -((r - 1) * stepH)
+                local rowCells = cells[r]
+                for c = 1, #columns do
+                    local colSpec = columns[c]
+                    local fs = rowCells[c]
+                    local x0 = math.floor(innerW * (colSpec.x0 or 0))
+                    local x1 = math.floor(innerW * (colSpec.x1 or 1))
+                    local w = math.max(24, x1 - x0 - 4)
+                    fs:ClearAllPoints()
+                    fs:SetPoint("TOPLEFT", row, "TOPLEFT", 14 + x0, yOff)
+                    fs:SetWidth(w)
+                    fs:SetHeight(lineH)
+                end
+            end
+            row.rowHeight = totalH
+            row:SetHeight(totalH)
+        end
+        row.Reflow = Reflow
+        Reflow(row)
+        return Track(row, totalH, table.concat(searchParts, " "))
+    end
+
     function api:Gap(px)
         local row = CreateFrame("Frame", nil, self.parent)
         return Track(row, px or 8, "")
@@ -2623,8 +3370,31 @@ function Lib:ApplySearch()
         end
     end
 
+    local PAD_X = self:IsClassicTheme() and 20 or 16
+    local COL_GUTTER = 16
+    local ROW_GAP = 4
+    local parentW = Lib:SafeNum(parent:GetWidth(), nil)
+    if not parentW or parentW < 200 then
+        parentW = Lib:SafeNum(self.child and self.child:GetWidth(), nil) or 560
+    end
+    local availW = max(320, parentW - (PAD_X * 2))
+    local colW = floor((availW - COL_GUTTER) / 2)
+
     local y = 0
+    local col = 0
+    local pendingRowH = 0
+    local pendingRowGap = ROW_GAP
     local firstMatchY
+
+    local function FlushHalfRow()
+        if col > 0 then
+            y = y - pendingRowH - pendingRowGap
+            col = 0
+            pendingRowH = 0
+            pendingRowGap = ROW_GAP
+        end
+    end
+
     for i = 1, #rows do
         local row = rows[i]
         local show = false
@@ -2668,9 +3438,10 @@ function Lib:ApplySearch()
             if query ~= "" and isHit then
                 if not row.searchAccent then
                     local bar = row:CreateTexture(nil, "ARTWORK")
+                    local barX = row.gridHalf and 0 or 8
                     bar:SetWidth(2)
-                    bar:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -4)
-                    bar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 4)
+                    bar:SetPoint("TOPLEFT", row, "TOPLEFT", barX, -3)
+                    bar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", barX, 3)
                     if bar.SetColorTexture then
                         bar:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.95)
                     else
@@ -2688,23 +3459,54 @@ function Lib:ApplySearch()
         if show then
             local rowParent = (row.GetParent and row:GetParent()) or parent
             row:Show()
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", rowParent, "TOPLEFT", 0, y)
-            row:SetPoint("RIGHT", rowParent, "RIGHT", 0, 0)
-            if row.Reflow then
-                row:Reflow()
+            if row.gridHalf then
+                local xOff = (col == 0) and PAD_X or (PAD_X + colW + COL_GUTTER)
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", rowParent, "TOPLEFT", xOff, y)
+                row:SetWidth(colW)
+                if row.Reflow then
+                    row:Reflow(colW)
+                end
+                row.placedY = y
+                if query ~= "" and isHit and not firstMatchY then
+                    firstMatchY = y
+                end
+                pendingRowH = max(pendingRowH, type(row.rowHeight) == "number" and row.rowHeight or 24)
+                if row.compactRow then
+                    pendingRowGap = min(pendingRowGap, 2)
+                end
+                if col == 0 then
+                    col = 1
+                else
+                    y = y - pendingRowH - pendingRowGap
+                    col = 0
+                    pendingRowH = 0
+                    pendingRowGap = ROW_GAP
+                end
+            else
+                FlushHalfRow()
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", rowParent, "TOPLEFT", 0, y)
+                row:SetPoint("RIGHT", rowParent, "RIGHT", 0, 0)
+                if row.Reflow then
+                    row:Reflow(parentW)
+                end
+                row.placedY = y
+                if query ~= "" and isHit and not firstMatchY then
+                    firstMatchY = y
+                end
+                local rowH = type(row.rowHeight) == "number" and row.rowHeight or 26
+                local gapAfter = row.isSection and 2 or (row.compactRow and 2 or ROW_GAP)
+                y = y - rowH - gapAfter
             end
-            row.placedY = y
-            if query ~= "" and isHit and not firstMatchY then
-                firstMatchY = y
-            end
-            y = y - (row.rowHeight or 32)
         else
             row.placedY = nil
+            row:ClearAllPoints()
             row:Hide()
         end
     end
-    local height = max(400, abs(y) + 40)
+    FlushHalfRow()
+    local height = max(400, abs(y) + 32)
     parent:SetHeight(height)
     if self.child and self.child ~= parent then
         self.child:SetHeight(height)
@@ -2979,14 +3781,18 @@ function Lib:BuildUsageDiagnostics(host)
         st.prevT = nil
         Refresh()
     end)
-    local function Schedule()
-        if not host:IsVisible() or not (C_Timer and C_Timer.After) then return end
-        C_Timer.After(1.5, function()
-            if host:IsVisible() then
-                Refresh()
-                Schedule()
-            end
-        end)
+    local Schedule
+    local function OnPerfTick()
+        st.timerPending = false
+        if host:IsVisible() then
+            Refresh()
+            Schedule()
+        end
+    end
+    Schedule = function()
+        if st.timerPending or not host:IsVisible() or not (C_Timer and C_Timer.After) then return end
+        st.timerPending = true
+        C_Timer.After(1.5, OnPerfTick)
     end
     host:SetScript("OnShow", function()
         Refresh()
@@ -3513,7 +4319,7 @@ function Lib:UpdateSubTabs(spec, active)
             end
         end
         btn:SetTabText(text)
-        local textW = btn:GetTabTextWidth(text)
+        local textW = btn:GetTabTextWidth(text) or 0
         local minW = tonumber(item.minWidth) or 76
         local btnW = math.max(minW, math.ceil(textW + 28))
         if tonumber(item.width) and tonumber(item.width) > btnW then
@@ -4394,8 +5200,8 @@ function Lib:CreateWindow()
                 edgeSize = 16,
                 insets = { left = 4, right = 4, top = 4, bottom = 4 },
             })
-            frame:SetBackdropColor(0.06, 0.06, 0.08, 0.94)
-            frame:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 0.95)
+            frame:SetBackdropColor(0.06, 0.06, 0.08, 0.84)
+            frame:SetBackdropBorderColor(MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3], MODERN_WINDOW_BORDER[4])
         end
     end
     frame:SetSize(860, 560)
@@ -4502,6 +5308,26 @@ function Lib:CreateWindow()
             windowBg:SetGradient("VERTICAL", CreateColor(0.05, 0.04, 0.04, 0.84), CreateColor(0.09, 0.08, 0.07, 0.76))
         end)
     end
+    -- Theme-driven title bar accent & subtle inner frame trim (neutral metallic in Modern)
+    local nr, ng, nb = MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3]
+    local titleAccent = MakePanel(frame, "OVERLAY", 2, nr, ng, nb, 0.85)
+    titleAccent:SetHeight(2)
+    titleAccent:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -24)
+    titleAccent:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -6, -24)
+    local trimTop = MakePanel(frame, "BORDER", 2, nr, ng, nb, 0.55)
+    trimTop:SetHeight(1)
+    trimTop:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -4)
+    trimTop:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -4)
+    local trimBot = MakePanel(frame, "BORDER", 2, nr, ng, nb, 0.55)
+    trimBot:SetHeight(1)
+    trimBot:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 4, 4)
+    trimBot:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -4, 4)
+    frame._xiusNativeChrome = native
+    frame._xiusWindowBg = windowBg
+    frame._xiusTitleAccent = titleAccent
+    frame._xiusTrimTop = trimTop
+    frame._xiusTrimBot = trimBot
+    self:ApplyWindowTheme()
     if not glassOk then
         FillTexture(windowBg, 0.07, 0.06, 0.06, 0.80)
     end

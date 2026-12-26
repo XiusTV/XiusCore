@@ -14,20 +14,143 @@ local math_floor = math.floor
 local Media = {}
 XiusUI.Media = Media
 
-Media.bg = { 0.06, 0.06, 0.08, 0.92 }
+Media.bg = { 0.06, 0.06, 0.08, 0.84 }
 Media.hudBg = { 0.06, 0.06, 0.08, 0.82 }
 Media.border = { 1.0, 0.82, 0.35, 0.95 }
 Media.borderDim = { 0.72, 0.58, 0.24, 0.85 }
-Media.sidebar = { 0.06, 0.06, 0.08, 0.88 }
-Media.panel = { 0.06, 0.06, 0.08, 0.88 }
-Media.raised = { 0.11, 0.10, 0.09, 0.95 }
-Media.headerBar = { 0.09, 0.08, 0.07, 0.95 }
-Media.menuBg = { 0.06, 0.06, 0.08, 0.96 }
+Media.sidebar = { 0.06, 0.06, 0.08, 0.84 }
+Media.panel = { 0.06, 0.06, 0.08, 0.82 }
+Media.raised = { 0.11, 0.10, 0.09, 0.85 }
+Media.headerBar = { 0.09, 0.08, 0.07, 0.85 }
+Media.menuBg = { 0.06, 0.06, 0.08, 0.92 }
 Media.menuBorder = { 1.0, 0.82, 0.35, 0.95 }
 Media.text = { 1, 1, 1, 1 }
-Media.muted = { 0.82, 0.82, 0.85, 1 }
+Media.muted = { 0.50, 0.50, 0.50, 1 }
 Media.accent = { 1.0, 0.82, 0.0, 1 }
 Media.hover = { 1.0, 0.92, 0.45, 1 }
+Media.SPACING = {
+    row = 4,
+    section = 8,
+    sectionTop = 12,
+    outer = 16,
+    gutter = 16,
+}
+Media.DENSITY = {
+    toggle = 24,
+    control = 26,
+    slider = 28,
+    list = 16,
+}
+
+function Media:GetTheme()
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.GetTheme then
+        return lib:GetTheme()
+    end
+    local db = type(XiusCoreDB) == "table" and XiusCoreDB or nil
+    local general = db and type(db.general) == "table" and db.general or nil
+    if general and general.uiTheme == "blizzard_classic" then
+        return "blizzard_classic"
+    end
+    return "blizzard_modern"
+end
+
+function Media:ApplyFrameTheme(frame, role, opts)
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.ApplyFrameTheme then
+        return lib:ApplyFrameTheme(frame, role, opts)
+    end
+    return false
+end
+
+function Media:ApplyTheme(frame, role, alphaOverride)
+    return self:ApplyFrameTheme(frame, role, alphaOverride)
+end
+
+function Media:ApplyStatusBarTheme(bar)
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.ApplyStatusBarTheme then
+        return lib:ApplyStatusBarTheme(bar)
+    end
+    return false
+end
+
+function Media:ApplyDividerTheme(tex)
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.ApplyDividerTheme then
+        return lib:ApplyDividerTheme(tex)
+    end
+    return false
+end
+
+function Media:ApplySlotTheme(button)
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.ApplySlotTheme then
+        return lib:ApplySlotTheme(button)
+    end
+    return false
+end
+
+function Media:RegisterThemeCallback(keyOrFn, maybeFn)
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.RegisterThemeCallback then
+        lib:RegisterThemeCallback(keyOrFn, maybeFn)
+    end
+end
+
+function Media:GetClassColor(fallbackR, fallbackG, fallbackB)
+    if UnitClass then
+        local _, classFile = UnitClass("player")
+        if type(classFile) == "string" and classFile ~= "" then
+            local tbl = CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS
+            local c = tbl and tbl[classFile]
+            if c and type(c.r) == "number" and type(c.g) == "number" and type(c.b) == "number" then
+                return c.r, c.g, c.b
+            end
+        end
+    end
+    return fallbackR or 1.0, fallbackG or 0.82, fallbackB or 0.0
+end
+
+function Media:ApplyClassBorder(frame, alpha)
+    if type(frame) ~= "table" then
+        return false
+    end
+    local r, g, b = self:GetClassColor()
+    local a = alpha or 0.90
+    if frame.SetBackdropBorderColor then
+        pcall(frame.SetBackdropBorderColor, frame, r, g, b, a)
+        return true
+    end
+    if frame._xiusEdges then
+        local e = frame._xiusEdges
+        if e.top then e.top:SetVertexColor(r, g, b, a) end
+        if e.bottom then e.bottom:SetVertexColor(r, g, b, a) end
+        if e.left then e.left:SetVertexColor(r, g, b, a) end
+        if e.right then e.right:SetVertexColor(r, g, b, a) end
+        return true
+    end
+    return false
+end
+
+function Media:AddTitleAccent(frame, height, topOffset)
+    if type(frame) ~= "table" or not frame.CreateTexture then
+        return nil
+    end
+    local bar = frame._xiusTitleAccent
+    if not bar then
+        bar = frame:CreateTexture(nil, "OVERLAY")
+        bar:SetTexture(self.white)
+        frame._xiusTitleAccent = bar
+    end
+    local r, g, b = self:GetClassColor()
+    bar:SetHeight(height or 2)
+    bar:ClearAllPoints()
+    bar:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -(topOffset or 24))
+    bar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -6, -(topOffset or 24))
+    bar:SetVertexColor(r, g, b, 0.85)
+    return bar
+end
 Media.white = "Interface\\Buttons\\WHITE8X8"
 Media.statusBar = "Interface\\TargetingFrame\\UI-StatusBar"
 Media.dialogBg = "Interface\\DialogFrame\\UI-DialogBox-Background"
@@ -187,7 +310,10 @@ function Media:Paint(frame, bg, border)
         return
     end
     local fill = bg or self.bg
-    local edge = border or self.border
+    local edge = border
+    if not edge then
+        edge = { 0.29, 0.29, 0.31, 0.95 }
+    end
     local canSkin = true
     if XiusUI.UI and XiusUI.UI.CanSkin then
         canSkin = XiusUI.UI.CanSkin(frame) and true or false
@@ -241,6 +367,48 @@ UI.HUD_BG = Media.hudBg
 UI.GOLD_BORDER = Media.border
 UI.GOLD_DIM = Media.borderDim
 UI.GOLD_TEXT = Media.accent
+UI.SPACING = Media.SPACING
+UI.DENSITY = Media.DENSITY
+
+function UI.GetTheme()
+    return Media:GetTheme()
+end
+
+function UI.ApplyFrameTheme(frame, role, opts)
+    return Media:ApplyFrameTheme(frame, role, opts)
+end
+
+function UI.ApplyTheme(frame, role, alphaOverride)
+    return Media:ApplyFrameTheme(frame, role, alphaOverride)
+end
+
+function UI.ApplyStatusBarTheme(bar)
+    return Media:ApplyStatusBarTheme(bar)
+end
+
+function UI.ApplyDividerTheme(tex)
+    return Media:ApplyDividerTheme(tex)
+end
+
+function UI.ApplySlotTheme(button)
+    return Media:ApplySlotTheme(button)
+end
+
+function UI.RegisterThemeCallback(keyOrFn, maybeFn)
+    Media:RegisterThemeCallback(keyOrFn, maybeFn)
+end
+
+function UI.GetClassColor(fallbackR, fallbackG, fallbackB)
+    return Media:GetClassColor(fallbackR, fallbackG, fallbackB)
+end
+
+function UI.ApplyClassBorder(frame, alpha)
+    return Media:ApplyClassBorder(frame, alpha)
+end
+
+function UI.AddTitleAccent(frame, height, topOffset)
+    return Media:AddTitleAccent(frame, height, topOffset)
+end
 
 -- Backdrops go only on plain addon frames with readable sizes. GameTooltip,
 -- protected frames, and secret-sized widgets are refused so Blizzard's
@@ -316,40 +484,43 @@ function UI.CanSkin(frame)
 end
 
 function UI.ApplyDialogBackdrop(frame, useDialogBorder, alpha)
-    if not UI.CanSkin(frame) then
-        Media:Paint(frame, { 0.06, 0.06, 0.08, alpha or 0.94 }, Media.border)
-        return false
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.ApplyTheme then
+        return lib:ApplyTheme(frame, "dialog", alpha)
     end
-    -- Never Mixin BackdropTemplate onto plain frames: Mixined frames later stretched
-    -- across secret Blizzard widths trip Backdrop.lua:226 under addon taint.
-    if not frame.SetBackdrop then
-        Media:Paint(frame, { 0.06, 0.06, 0.08, alpha or 0.94 }, Media.border)
+    local edge = { 0.29, 0.29, 0.31, 0.95 }
+    if not UI.CanSkin(frame) or not frame.SetBackdrop then
+        Media:Paint(frame, { 0.06, 0.06, 0.08, alpha or 0.84 }, edge)
         return false
     end
     UI.GuardBackdrop(frame)
     local bd = useDialogBorder and Media.dialogBackdrop or Media.backdrop
     frame:SetBackdrop(bd)
-    frame:SetBackdropColor(0.06, 0.06, 0.08, alpha or 0.94)
-    local edge = Media.border
-    frame:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 0.95)
+    frame:SetBackdropColor(0.06, 0.06, 0.08, alpha or 0.84)
+    frame:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4])
     return true
 end
 
 function UI.ApplyHudBackdrop(frame, edgeSize, bgAlpha, borderColor)
-    if not UI.CanSkin(frame) then
-        Media:Paint(frame, { 0.06, 0.06, 0.08, bgAlpha or 0.82 }, borderColor or Media.border)
-        return false
+    if not borderColor then
+        local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+        if lib and lib.ApplyTheme then
+            return lib:ApplyTheme(frame, "hud", bgAlpha)
+        end
     end
-    if not frame.SetBackdrop then
-        Media:Paint(frame, { 0.06, 0.06, 0.08, bgAlpha or 0.82 }, borderColor or Media.border)
+    local bc = borderColor
+    if not bc then
+        bc = { 0.29, 0.29, 0.31, 0.95 }
+    end
+    if not UI.CanSkin(frame) or not frame.SetBackdrop then
+        Media:Paint(frame, { 0.06, 0.06, 0.08, bgAlpha or 0.82 }, bc)
         return false
     end
     UI.GuardBackdrop(frame)
     local bd = (edgeSize and edgeSize <= 10) and Media.hudBackdrop10 or Media.hudBackdrop12
     frame:SetBackdrop(bd)
     frame:SetBackdropColor(0.06, 0.06, 0.08, bgAlpha or 0.82)
-    local bc = borderColor or Media.border
-    frame:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 0.95)
+    frame:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 0.90)
     return true
 end
 
@@ -357,7 +528,10 @@ function UI.StyleStatusBar(bar, r, g, b, a)
     if not bar then
         return bar
     end
-    if bar.SetStatusBarTexture then
+    local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if lib and lib.ApplyStatusBarTheme then
+        lib:ApplyStatusBarTheme(bar)
+    elseif bar.SetStatusBarTexture then
         bar:SetStatusBarTexture(Media.statusBar)
     elseif bar.SetTexture then
         bar:SetTexture(Media.statusBar)

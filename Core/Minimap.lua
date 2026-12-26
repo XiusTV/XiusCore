@@ -80,6 +80,9 @@ local function ShowTip(owner)
     GameTooltip:SetText("Xius Core", accent[1], accent[2], accent[3])
     GameTooltip:AddLine("Left-Click: Open Settings", 1, 1, 1)
     GameTooltip:AddLine("Right-Click: Toggle Frame Movers", 1, 1, 1)
+    if type(_G.XiusGuide) == "table" and type(_G.XiusGuide.ToggleWindow) == "function" then
+        GameTooltip:AddLine("Middle-Click: Toggle XiusGuide", 1, 1, 1)
+    end
     GameTooltip:AddLine("Drag: Move Minimap Icon", 0.8, 0.8, 0.8)
     GameTooltip:Show()
 end
@@ -170,7 +173,7 @@ local function CreateButton()
     button:SetSize(31, 31)
     button:SetFrameStrata("MEDIUM")
     button:SetFrameLevel(8)
-    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
     button:RegisterForDrag("LeftButton")
 
     local background = button:CreateTexture(nil, "BACKGROUND")
@@ -243,6 +246,11 @@ local function CreateButton()
         end
         if mouseButton == "RightButton" then
             ToggleMovers()
+        elseif mouseButton == "MiddleButton" then
+            local xg = _G.XiusGuide
+            if type(xg) == "table" and type(xg.ToggleWindow) == "function" then
+                pcall(xg.ToggleWindow)
+            end
         else
             OpenSettings()
         end

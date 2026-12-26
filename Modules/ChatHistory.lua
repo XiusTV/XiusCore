@@ -306,7 +306,7 @@ function CH:ChatFrame(index)
 end
 
 function CH:WindowCount()
-    local n = PlainNumber(NUM_CHAT_WINDOWS)
+    local n = tonumber(PlainNumber(NUM_CHAT_WINDOWS))
     if not n or n < 1 then
         n = 10
     end

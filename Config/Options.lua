@@ -590,6 +590,15 @@ local SLASH_PAGES = {
     xbank = "OneBank",
     lfg = "LFG",
     xlfg = "LFG",
+    auction = "Auction",
+    auctions = "Auction",
+    xa = "Auction",
+    xiusauction = "Auction",
+    guide = "Guide",
+    guides = "Guide",
+    xg = "Guide",
+    xguide = "Guide",
+    xiusguide = "Guide",
 }
 
 SLASH_XIUSUI1 = "/xius"

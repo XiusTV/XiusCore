@@ -5,14 +5,21 @@ local addonName, ns = ...
     Remembers each character's gold in the account-wide XiusUIDB.accountGold.characters
     root table and shows the account breakdown when hovering bag coins.
     Keys are canonical "CharacterName-NormalizedRealm" (Forever keeps "First Surname").
-    Never persists GetMoney()==0 before PLAYER_MONEY / a confirmed logged-in session.
+    Purse reads follow the same rule TradeSkillMaster uses: GetMoney() per character,
+    and a login 0 is retried for 30 seconds before it is saved.
 ]]
 
 local AG = {}
-AG.VERSION = "1.4.0"
+AG.VERSION = "1.5.0"
 -- Money is unreliable on ADDON_LOADED; only persist 0 after PLAYER_MONEY this session.
 AG.moneySeen = false
 AG.worldReady = false
+-- Last readable purse this session. Logout and login 0-reads must not wipe it.
+AG.lastGoodMoney = nil
+-- TradeSkillMaster waits up to 30 one-second retries before recording GetMoney()==0.
+AG.zeroTries = 0
+AG.zeroRetriesDone = false
+AG.zeroRetryQueued = false
 
 -- Exact ## SavedVariables: name from XiusCore.toc / XiusCore_Forever.toc.
 local SV_NAME = "XiusUIDB"
@@ -30,7 +37,6 @@ local match = string.match
 local gsub = string.gsub
 local lower = string.lower
 local upper = string.upper
-local concat = table.concat
 local sort = table.sort
 local time = time
 local wipe = wipe or function(target)
@@ -97,12 +103,6 @@ local function ReadableString(value)
 end
 
 local function ReadableNumber(value)
-    if issecretvalue then
-        local ok, secret = pcall(issecretvalue, value)
-        if not ok or secret then
-            return nil
-        end
-    end
     if Hidden(value) then
         return nil
     end
@@ -846,15 +846,15 @@ local function PlayerFaction()
     return ReadableString(faction) or ""
 end
 
-local function Money()
-    if not GetMoney then
-        return nil
-    end
-    local ok, value = pcall(GetMoney)
-    if not ok then
-        return nil
-    end
+local function PlainCopper(value)
     local n = ReadableNumber(value)
+    if n == nil then
+        local text = ReadableString(value)
+        if text then
+            text = gsub(text, ",", "")
+            n = tonumber(match(text, "%d+"))
+        end
+    end
     if n == nil then
         return nil
     end
@@ -864,7 +864,201 @@ local function Money()
     return floor(n + 0.5)
 end
 
+local function CoinButtonAmount(button)
+    if not button then
+        return nil, false
+    end
+    local text
+    if button.GetText then
+        local ok, value = pcall(button.GetText, button)
+        if ok then
+            text = value
+        end
+    end
+    if (text == nil or text == "") and button.Text and button.Text.GetText then
+        local ok, value = pcall(button.Text.GetText, button.Text)
+        if ok then
+            text = value
+        end
+    end
+    local amount = PlainCopper(text)
+    if amount ~= nil then
+        return amount, true
+    end
+    if button.IsShown then
+        local ok, shown = pcall(button.IsShown, button)
+        if ok and not Hidden(shown) and not shown then
+            return 0, true
+        end
+    end
+    return nil, false
+end
+
+local function FrameIsVisible(frame)
+    if not frame then
+        return false
+    end
+    if frame.IsVisible then
+        local ok, shown = pcall(frame.IsVisible, frame)
+        return ok and not Hidden(shown) and shown and true or false
+    end
+    if frame.IsShown then
+        local ok, shown = pcall(frame.IsShown, frame)
+        return ok and not Hidden(shown) and shown and true or false
+    end
+    return false
+end
+
+local function FindPlayerMoneyFrame()
+    local fallback
+    local function consider(frame)
+        if not frame then
+            return nil
+        end
+        if FrameIsVisible(frame) then
+            return frame
+        end
+        fallback = fallback or frame
+        return nil
+    end
+    local visible = consider(ContainerFrameCombinedBags and ContainerFrameCombinedBags.MoneyFrame)
+        or consider(ContainerFrame1MoneyFrame)
+    if visible then
+        return visible
+    end
+    for i = 1, 13 do
+        visible = consider(_G["ContainerFrame" .. i .. "MoneyFrame"])
+        if visible then
+            return visible
+        end
+        local bag = _G["ContainerFrame" .. i]
+        visible = consider(bag and bag.MoneyFrame)
+        if visible then
+            return visible
+        end
+    end
+    return fallback
+end
+
+-- Bag coins are the same copper total the player sees. Use them when GetMoney()
+-- is still 0, unreadable, or otherwise out of sync with the backpack display.
+local function ReadMoneyFrameCopper()
+    local frame = FindPlayerMoneyFrame()
+    if not frame then
+        return nil, false
+    end
+    local visible = FrameIsVisible(frame)
+    local gold, goldOk = CoinButtonAmount(frame.GoldButton)
+    local silver, silverOk = CoinButtonAmount(frame.SilverButton)
+    local copper, copperOk = CoinButtonAmount(frame.CopperButton)
+    if goldOk or silverOk or copperOk then
+        local fromButtons = (gold or 0) * 10000 + (silver or 0) * 100 + (copper or 0)
+        -- Prefer the coins the backpack is actually drawing over a stale 0 cache.
+        if fromButtons > 0 or not visible then
+            return fromButtons, visible
+        end
+        local storedZero = PlainCopper(frame.staticMoney) or PlainCopper(frame.lastArgMoney)
+        if storedZero ~= nil and storedZero > 0 then
+            return storedZero, visible
+        end
+        return fromButtons, visible
+    end
+    local stored = PlainCopper(frame.staticMoney) or PlainCopper(frame.lastArgMoney)
+    if stored ~= nil then
+        return stored, visible
+    end
+    return nil, visible
+end
+
+-- TradeSkillMaster reads the purse with a plain GetMoney() call and stores that
+-- copper total on the current character. Do the same here.
+local function ReadApiMoney()
+    if type(GetMoney) ~= "function" then
+        return nil
+    end
+    local ok, value = pcall(GetMoney)
+    if not ok then
+        return nil
+    end
+    local amount = ReadableNumber(value)
+    if amount == nil then
+        amount = PlainCopper(value)
+    end
+    if amount == nil then
+        return nil
+    end
+    if amount < 0 then
+        return 0
+    end
+    return floor(amount + 0.5)
+end
+
+-- preferApiZero: only after the 30-second login retry window may a 0 be treated
+-- as a real empty purse. Until then, keep the last known amount.
+local function Money(preferApiZero)
+    local apiMoney = ReadApiMoney()
+    if apiMoney ~= nil and apiMoney > 0 then
+        AG.lastGoodMoney = apiMoney
+        return apiMoney
+    end
+
+    -- GetMoney() is unreadable: use visible bag coins only when they show gold.
+    if apiMoney == nil then
+        local frameMoney, frameVisible = ReadMoneyFrameCopper()
+        if frameVisible and frameMoney ~= nil and frameMoney > 0 then
+            AG.lastGoodMoney = frameMoney
+            return frameMoney
+        end
+    end
+
+    if apiMoney == 0 then
+        if preferApiZero and AG.zeroRetriesDone then
+            AG.lastGoodMoney = 0
+            return 0
+        end
+        if (AG.lastGoodMoney or 0) > 0 then
+            return AG.lastGoodMoney
+        end
+        return 0
+    end
+    return AG.lastGoodMoney
+end
+
 local Record
+
+local function StartPurseRetry()
+    if AG.zeroRetryQueued or AG.zeroRetriesDone then
+        return
+    end
+    if not (C_Timer and C_Timer.After) then
+        return
+    end
+    AG.zeroRetryQueued = true
+    C_Timer.After(1, function()
+        AG.zeroRetryQueued = false
+        if not AG.worldReady then
+            return
+        end
+        local money = ReadApiMoney()
+        if money ~= nil and money > 0 then
+            AG.zeroTries = 0
+            AG.zeroRetriesDone = true
+            AG.settled = true
+            AG.moneySeen = true
+            AG.lastGoodMoney = money
+            Record(true, "settled")
+            return
+        end
+        AG.zeroTries = (AG.zeroTries or 0) + 1
+        if AG.zeroTries < 30 then
+            StartPurseRetry()
+            return
+        end
+        AG.zeroRetriesDone = true
+        AG.settled = true
+        Record(true, "settled")
+    end)
+end
 
 local function ScheduleIdentityRetry()
     if retryQueued or retryCount >= 12 then
@@ -882,8 +1076,8 @@ local function ScheduleIdentityRetry()
     end)
 end
 
--- GetMoney() often returns 0 on PLAYER_LOGIN. Never overwrite a real balance with that.
--- Once worldReady and a live money/trade/mail/merchant event fires (or after settle), always commit GetMoney().
+-- GetMoney() often returns 0 for a while after login. TradeSkillMaster retries
+-- for 30 seconds before recording that 0. Never overwrite a real balance early.
 local function CanPersistCopper(copper, existingCopper, source)
     if copper == nil or not AG.worldReady then
         return false
@@ -892,17 +1086,14 @@ local function CanPersistCopper(copper, existingCopper, source)
         return true
     end
     existingCopper = existingCopper or 0
-    local isLiveSource = (source == "money" or source == "trade" or source == "mail" or source == "merchant")
-    if isLiveSource then
-        return AG.settled or AG.moneySeen
-    end
-    if existingCopper > 0 then
-        return AG.settled and (source == "settled" or source == "logout")
-    end
-    if not AG.settled then
+    if not AG.zeroRetriesDone then
         return false
     end
-    return source == "settled" or source == "logout"
+    -- Logout 0-reads must not wipe a purse this session already saw as non-empty.
+    if source == "logout" and (existingCopper > 0 or (AG.lastGoodMoney or 0) > 0) then
+        return false
+    end
+    return true
 end
 
 Record = function(allowRetry, source)
@@ -919,7 +1110,8 @@ Record = function(allowRetry, source)
         return false
     end
     local fullName, realm, normRealm, key, forever, firstName, lastName = PlayerIdentity()
-    local money = Money()
+    local preferApiZero = (source == "money" or source == "trade" or source == "mail" or source == "merchant")
+    local money = Money(preferApiZero)
     if not fullName or not realm or not normRealm or not key or money == nil then
         if allowRetry then
             ScheduleIdentityRetry()
@@ -1028,10 +1220,15 @@ Record = function(allowRetry, source)
             if allowRetry then
                 ScheduleIdentityRetry()
             end
+            if money == 0 then
+                StartPurseRetry()
+            end
             return false
         end
     elseif liveMoney > 0 then
         AG.settled = true
+        AG.zeroRetriesDone = true
+        AG.lastGoodMoney = liveMoney
     end
 
     local cls = myClass
@@ -1082,7 +1279,7 @@ function AG:Prune()
             chars[entryKey] = nil
         end
     end
-    Record(false, AG.moneySeen and "money" or "pew")
+    Record(false, "hover")
     if XiusUI.Print then
         XiusUI:Print("Removed saved gold for every character except this one.", true)
     end
@@ -1187,62 +1384,24 @@ local function CommaNumber(value)
     end
 end
 
-local function CoinFromApi(copper)
-    if C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString then
-        local ok, text = pcall(C_CurrencyInfo.GetCoinTextureString, copper)
-        if ok then
-            text = ReadableString(text)
-            if text and find(text, "|T", 1, true) then
-                return text
-            end
-        end
-    end
-    if GetCoinTextureString then
-        local ok, text = pcall(GetCoinTextureString, copper)
-        if ok then
-            text = ReadableString(text)
-            if text and find(text, "|T", 1, true) then
-                return text
-            end
-        end
-    end
-end
-
-local coinParts = {}
-
 local function FormatCoins(copper)
     if Hidden(copper) then
-        return "0 " .. COPPER_ICON
+        return "0 " .. GOLD_ICON .. " 00 " .. SILVER_ICON .. " 00 " .. COPPER_ICON
     end
     copper = floor((tonumber(copper) or 0) + 0.5)
     if copper < 0 then
         copper = 0
     end
-    local fromApi = CoinFromApi(copper)
-    if fromApi then
-        return fromApi
-    end
 
     local gold = floor(copper / 10000)
     local silver = floor((copper % 10000) / 100)
     local remain = copper % 100
-    wipe(coinParts)
-
-    if gold > 0 then
-        coinParts[#coinParts + 1] = CommaNumber(gold) .. " " .. GOLD_ICON
-        coinParts[#coinParts + 1] = format("%02d", silver) .. " " .. SILVER_ICON
-        coinParts[#coinParts + 1] = format("%02d", remain) .. " " .. COPPER_ICON
-    elseif silver > 0 then
-        coinParts[#coinParts + 1] = tostring(silver) .. " " .. SILVER_ICON
-        coinParts[#coinParts + 1] = format("%02d", remain) .. " " .. COPPER_ICON
-    else
-        coinParts[#coinParts + 1] = tostring(remain) .. " " .. COPPER_ICON
-    end
-    return concat(coinParts, " ")
+    -- Always show gold, silver, and copper so a 19g 0s 73c purse is not mistaken for 19s 73c.
+    return CommaNumber(gold) .. " " .. GOLD_ICON .. " " .. format("%02d", silver) .. " " .. SILVER_ICON .. " " .. format("%02d", remain) .. " " .. COPPER_ICON
 end
 
 function AG:PrintDiagnostics()
-    Record(false, AG.moneySeen and "money" or "pew")
+    Record(false, "hover")
     local root = _G[SV_NAME]
     local chars = root and root.accountGold and root.accountGold.characters
     if type(chars) ~= "table" then
@@ -1417,7 +1576,7 @@ end
 local function PopulateTooltipLines(db)
     -- Live fallback: refresh the active character before drawing (never zero-clobber).
     Record(true, "hover")
-    local liveMoney = Money()
+    local liveMoney = Money(false)
     local currentKeys, fullName, liveRealm, playerNormRealm, liveKey, forever, liveFirst, liveLast = CurrentCharacterKeySet()
     if liveKey and liveMoney ~= nil and liveMoney > 0 and db.enabled ~= false then
         local chars = db.characters
@@ -1500,7 +1659,7 @@ function AG:RefreshManager()
         return
     end
     local db = self:GetDB()
-    local liveMoney = Money()
+    local liveMoney = Money(false)
     local currentKeys, _, _, playerNormRealm, liveKey, forever = CurrentCharacterKeySet()
     local list = CollectRows(db, currentKeys, playerNormRealm, forever, liveMoney, liveKey)
     local count = #list
@@ -1968,16 +2127,26 @@ local function OnLiveMoney(source)
     if not AG.worldReady then
         return
     end
-    local money = Money()
+    local money = ReadApiMoney()
+    if money == nil then
+        money = Money(false)
+    end
     if money == nil then
         return
     end
-    -- The initial login PLAYER_MONEY event can fire with 0 before the purse finishes loading.
-    if source == "money" and money == 0 and not AG.settled and not AG.moneySeen then
+    -- TradeSkillMaster keeps retrying a 0 purse for 30 seconds instead of saving it.
+    if money == 0 and not AG.zeroRetriesDone then
+        StartPurseRetry()
         return
     end
     AG.moneySeen = true
-    AG.settled = true
+    if money > 0 then
+        AG.settled = true
+        AG.zeroRetriesDone = true
+        AG.lastGoodMoney = money
+    elseif AG.zeroRetriesDone then
+        AG.settled = true
+    end
     dirty = false
     waiting = false
     Record(true, source or "money")
@@ -2005,6 +2174,11 @@ function AG:SyncEvents()
         end)
         XiusUI:RegisterEvent("MERCHANT_CLOSED", function()
             OnLiveMoney("merchant")
+        end)
+        XiusUI:RegisterEvent("BAG_UPDATE_DELAYED", function()
+            if AG.worldReady then
+                Record(true, "hover")
+            end
         end)
     end
     if want then
@@ -2054,23 +2228,21 @@ end)
 
 XiusUI:RegisterEvent("PLAYER_ENTERING_WORLD", function()
     AG.worldReady = true
-    if not AG.moneySeen then
-        AG.settled = false
-    end
     dirty = false
     waiting = false
-    local money = Money()
+    local money = ReadApiMoney()
     if money ~= nil and money > 0 then
         AG.settled = true
-    end
-    Record(true, "pew")
-    if not AG.settled and not AG.zeroDeferScheduled and C_Timer and C_Timer.After then
-        AG.zeroDeferScheduled = true
-        C_Timer.After(1.0, function()
-            AG.zeroDeferScheduled = false
-            AG.settled = true
-            Record(true, "settled")
-        end)
+        AG.moneySeen = true
+        AG.zeroRetriesDone = true
+        AG.zeroTries = 0
+        AG.lastGoodMoney = money
+        Record(true, "pew")
+    else
+        -- Same login rule as TradeSkillMaster: GetMoney() can stay 0 for a while.
+        AG.settled = false
+        StartPurseRetry()
+        Record(true, "pew")
     end
     TryHook()
 end)
@@ -2078,7 +2250,7 @@ end)
 XiusUI:RegisterEvent("PLAYER_LEAVING_WORLD", function()
     dirty = false
     waiting = false
-    Record(false, AG.moneySeen and "money" or "logout")
+    Record(false, "logout")
 end)
 
 XiusUI:RegisterEvent("PLAYER_LOGOUT", function()

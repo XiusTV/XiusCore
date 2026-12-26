@@ -3,12 +3,13 @@ local addonName, ns = ...
 --[[
     Druid Mana Bar (XiusCore built-in)
     Shows a mana bar under the player frame while a Druid is in a non-mana
-    form (cat / bear / boomkin), with optional always-on text and a
+    form (cat / bear / boomkin). In caster form, shows an energy bar so the
+    Forever energy refill is visible. Optional always-on text and a
     five-second-rule sweep marker.
 ]]
 
 local DM = {}
-DM.VERSION = "1.0.0"
+DM.VERSION = "1.1.0"
 
 local type = type
 local pairs = pairs
@@ -27,6 +28,7 @@ local GetCVar = GetCVar
 local hooksecurefunc = hooksecurefunc
 
 local powerTypeMana = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
+local powerTypeEnergy = (Enum and Enum.PowerType and Enum.PowerType.Energy) or 3
 local DRUID_CLASS_ID = 11
 local FIVE_SECOND_RULE = 5
 local CLASSIC_BORDER = "Interface\\CharacterFrame\\UI-CharacterFrame-GroupIndicator"
@@ -65,6 +67,8 @@ local State = {
     isDruid = false,
     artHooked = false,
     comboShifted = false,
+    barMode = nil,
+    usedManaAtlas = false,
 }
 
 local function AtlasUseSize()
@@ -148,24 +152,24 @@ local function SafeNumber(value)
     return type(value) == "number" and value or nil
 end
 
-local function GetManaPercentage()
+local function GetPowerPercentage(powerType)
     if UnitPowerPercent then
         local curve = CurveConstants and CurveConstants.ScaleTo100
-        local ok, pct = pcall(UnitPowerPercent, "player", powerTypeMana, true, curve)
+        local ok, pct = pcall(UnitPowerPercent, "player", powerType, true, curve)
         local safePct = ok and SafeNumber(pct) or nil
         if safePct ~= nil then
             return safePct
         end
     end
-    local mana = SafeNumber(UnitPower("player", powerTypeMana))
-    local maxMana = SafeNumber(UnitPowerMax("player", powerTypeMana))
-    if not mana or not maxMana or maxMana <= 0 then
+    local current = SafeNumber(UnitPower("player", powerType))
+    local maximum = SafeNumber(UnitPowerMax("player", powerType))
+    if not current or not maximum or maximum <= 0 then
         return nil
     end
-    return (mana / maxMana) * 100
+    return (current / maximum) * 100
 end
 
-local function UpdateManaText(rawMana, rawMaxMana)
+local function UpdateBarText(rawValue, rawMax, powerType)
     local container = State.container
     if not container then
         return
@@ -180,26 +184,75 @@ local function UpdateManaText(rawMana, rawMaxMana)
     percentageText:SetText("")
     valueText:SetText("")
 
-    local mana = SafeNumber(rawMana)
-    local maxMana = SafeNumber(rawMaxMana)
+    local value = SafeNumber(rawValue)
+    local maximum = SafeNumber(rawMax)
     if mode == "NUMERIC" then
-        if mana ~= nil and maxMana ~= nil then
-            centreText:SetText(format("%s / %s", Abbreviate(mana), Abbreviate(maxMana)))
+        if value ~= nil and maximum ~= nil then
+            centreText:SetText(format("%s / %s", Abbreviate(value), Abbreviate(maximum)))
         end
     elseif mode == "PERCENT" then
-        local pct = GetManaPercentage()
+        local pct = GetPowerPercentage(powerType)
         if pct ~= nil then
             centreText:SetText(format("%d%%", pct))
         end
     elseif mode == "BOTH" or db.alwaysShowText or State.hovered then
-        local pct = GetManaPercentage()
+        local pct = GetPowerPercentage(powerType)
         if pct ~= nil then
             percentageText:SetText(format("%d%%", pct))
         end
-        if mana ~= nil then
-            valueText:SetText(Abbreviate(mana))
+        if value ~= nil then
+            valueText:SetText(Abbreviate(value))
         end
     end
+end
+
+local function GetEnergyColor()
+    local c = _G.PowerBarColor and (_G.PowerBarColor["ENERGY"] or _G.PowerBarColor[powerTypeEnergy])
+    if type(c) == "table" and c.r and c.g and c.b then
+        return c.r, c.g, c.b
+    end
+    return 1.0, 1.0, 0.0
+end
+
+local function GetManaColor()
+    local c = _G.PowerBarColor and (_G.PowerBarColor["MANA"] or _G.PowerBarColor[powerTypeMana])
+    if type(c) == "table" and c.r and c.g and c.b then
+        return c.r, c.g, c.b
+    end
+    return 0.0, 0.45, 1.0
+end
+
+local function PaintSecondaryBar(mode)
+    local manaBar = State.container and State.container.ManaBar
+    if not manaBar then
+        return
+    end
+    if mode == "energy" then
+        -- Never tint the pre-colored blue mana atlas with yellow (blue * yellow = green).
+        manaBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+        local r, g, b = GetEnergyColor()
+        manaBar:SetStatusBarColor(r, g, b, 1)
+        return
+    end
+    if State.usedManaAtlas then
+        local ok = pcall(manaBar.SetStatusBarTexture, manaBar, "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana")
+        if ok then
+            manaBar:SetStatusBarColor(1, 1, 1, 1)
+            return
+        end
+    end
+    manaBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    local r, g, b = GetManaColor()
+    manaBar:SetStatusBarColor(r, g, b, 1)
+end
+
+local function HasEnergyPool()
+    local maxEnergy = SafeNumber(UnitPowerMax("player", powerTypeEnergy))
+    if maxEnergy ~= nil then
+        return maxEnergy > 0
+    end
+    -- Secret max values still mean the energy pool exists; paint it with pcall.
+    return true
 end
 
 local function UpdateManaBar()
@@ -208,23 +261,37 @@ local function UpdateManaBar()
         return
     end
     if not DM:GetDB().enabled or not State.isDruid then
+        State.barMode = nil
         container:Hide()
         return
     end
 
-    local mana = UnitPower("player", powerTypeMana)
-    local maxMana = UnitPowerMax("player", powerTypeMana)
-    local manaBar = container.ManaBar
-    pcall(manaBar.SetMinMaxValues, manaBar, 0, maxMana or 0)
-    pcall(manaBar.SetValue, manaBar, mana or 0)
-    UpdateManaText(mana, maxMana)
-
     local powerType = UnitPowerType("player")
     local blizzard = State.blizzardManaBar
-    local show = powerType ~= powerTypeMana and not (blizzard and blizzard:IsVisible())
-    if show then
+    local showMana = powerType ~= powerTypeMana and not (blizzard and blizzard:IsVisible())
+    local showEnergy = powerType == powerTypeMana and HasEnergyPool()
+    local manaBar = container.ManaBar
+
+    if showMana then
+        State.barMode = "mana"
+        PaintSecondaryBar("mana")
+        local mana = UnitPower("player", powerTypeMana)
+        local maxMana = UnitPowerMax("player", powerTypeMana)
+        pcall(manaBar.SetMinMaxValues, manaBar, 0, maxMana or 0)
+        pcall(manaBar.SetValue, manaBar, mana or 0)
+        UpdateBarText(mana, maxMana, powerTypeMana)
+        container:Show()
+    elseif showEnergy then
+        State.barMode = "energy"
+        PaintSecondaryBar("energy")
+        local energy = UnitPower("player", powerTypeEnergy)
+        local maxEnergy = UnitPowerMax("player", powerTypeEnergy)
+        pcall(manaBar.SetMinMaxValues, manaBar, 0, maxEnergy or 0)
+        pcall(manaBar.SetValue, manaBar, energy or 0)
+        UpdateBarText(energy, maxEnergy, powerTypeEnergy)
         container:Show()
     else
+        State.barMode = nil
         container:Hide()
     end
 end
@@ -280,14 +347,36 @@ local function SyncFrameArt()
     end
 end
 
-local function InitFrameArt(manaBar)
-    local mask = manaBar:CreateMaskTexture()
-    if mask.SetAtlas then
-        pcall(mask.SetAtlas, mask, "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana-Mask", AtlasUseSize())
-    end
-    mask:SetPoint("TOPLEFT", manaBar, "TOPLEFT", -2, 3)
-    manaBar:GetStatusBarTexture():AddMaskTexture(mask)
+local function InitBarChrome(container)
+    local bg = container:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0.03, 0.03, 0.05, 0.88)
 
+    local function Edge(a, b, w, h, r, g, bl, al)
+        local t = container:CreateTexture(nil, "OVERLAY", nil, 2)
+        t:SetColorTexture(r, g, bl, al)
+        if w then t:SetWidth(w) end
+        if h then t:SetHeight(h) end
+        t:SetPoint(a, container, a, 0, 0)
+        t:SetPoint(b, container, b, 0, 0)
+        return t
+    end
+
+    -- Crisp 1px dark-metallic border matching PlayerFrame health/mana bar framing
+    -- without using BackdropTemplate (avoids secret-dimension taint).
+    Edge("TOPLEFT", "TOPRIGHT", nil, 1, 0.12, 0.10, 0.08, 0.95)
+    Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1, 0.12, 0.10, 0.08, 0.95)
+    Edge("TOPLEFT", "BOTTOMLEFT", 1, nil, 0.12, 0.10, 0.08, 0.95)
+    Edge("TOPRIGHT", "BOTTOMRIGHT", 1, nil, 0.12, 0.10, 0.08, 0.95)
+
+    local innerTop = container:CreateTexture(nil, "OVERLAY", nil, 1)
+    innerTop:SetColorTexture(0.45, 0.40, 0.30, 0.45)
+    innerTop:SetHeight(1)
+    innerTop:SetPoint("TOPLEFT", container, "TOPLEFT", 1, -1)
+    innerTop:SetPoint("TOPRIGHT", container, "TOPRIGHT", -1, -1)
+end
+
+local function InitFrameArt()
     State.container:SetScript("OnShow", SyncFrameArt)
     State.container:SetScript("OnHide", SyncFrameArt)
 
@@ -352,34 +441,39 @@ local function InitManaBar()
     State.container = container
 
     local frameArt = GetFrameArt()
-    local leftInset = 2
-    local rightInset = 2
+    local refBar = PlayerFrameManaBar or (PlayerFrame and PlayerFrame.manabar)
+    local leftInset = 4
+    local rightInset = 4
 
-    if PlayerFrameManaBar then
-        leftInset = 5
-        rightInset = 5
-        container:SetSize(PlayerFrameManaBar:GetWidth() + 2, PlayerFrameManaBar:GetHeight() - 2)
-        container:SetPoint("TOPLEFT", PlayerFrameManaBar, "BOTTOMLEFT", 0, 0)
-    elseif frameArt and PlayerFrame and PlayerFrame.manabar then
-        container:SetPoint("TOPLEFT", PlayerFrame.manabar, "BOTTOMLEFT", 0, -2)
-        container:SetSize(124, 9)
+    if refBar then
+        container:SetPoint("TOPLEFT", refBar, "BOTTOMLEFT", 0, -2)
+        container:SetPoint("TOPRIGHT", refBar, "BOTTOMRIGHT", 0, -2)
+        local refH = refBar.GetHeight and SafeNumber(refBar:GetHeight()) or 12
+        container:SetHeight(math.max(10, math.min(12, math.floor(refH))))
     elseif PlayerFrame then
-        container:SetSize(125, 12)
+        container:SetSize(125, 11)
         container:SetPoint("BOTTOMLEFT", PlayerFrame, "BOTTOMLEFT", 85, 19)
     else
-        container:SetSize(125, 12)
+        container:SetSize(125, 11)
         container:SetPoint("CENTER", UIParent, "CENTER", 0, -120)
     end
 
+    InitBarChrome(container)
+
     local manaBar = CreateFrame("StatusBar", nil, container)
-    manaBar:SetAllPoints()
+    manaBar:SetPoint("TOPLEFT", container, "TOPLEFT", 1, -1)
+    manaBar:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -1, 1)
     if manaBar.SetStatusBarTexture then
-        local ok = pcall(manaBar.SetStatusBarTexture, manaBar, "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana")
-        if not ok then
-            manaBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-            manaBar:SetStatusBarColor(0.0, 0.0, 1.0)
+        local hasAtlas = C_Texture and C_Texture.GetAtlasInfo and pcall(C_Texture.GetAtlasInfo, "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana")
+        local ok = hasAtlas and pcall(manaBar.SetStatusBarTexture, manaBar, "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana")
+        if ok then
+            State.usedManaAtlas = true
+            manaBar:SetStatusBarColor(1, 1, 1, 1)
         else
-            manaBar:SetStatusBarColor(1, 1, 1)
+            State.usedManaAtlas = false
+            manaBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+            local r, g, b = GetManaColor()
+            manaBar:SetStatusBarColor(r, g, b, 1)
         end
     end
     manaBar:SetMinMaxValues(0, 100)
@@ -409,7 +503,7 @@ local function InitManaBar()
     end
 
     if frameArt then
-        InitFrameArt(manaBar)
+        InitFrameArt()
     else
         InitClassicBorder(manaBar)
     end
@@ -435,7 +529,7 @@ local function InitManaBar()
 end
 
 local function GetFiveSecondBar()
-    if State.container and State.container:IsShown() then
+    if State.container and State.container:IsShown() and State.barMode == "mana" then
         return State.container.ManaBar
     end
     if State.blizzardManaBar and State.blizzardManaBar:IsShown() then
@@ -457,7 +551,12 @@ local function StopFiveSecondRule()
     end
 end
 
-local function OnFiveSecondUpdate()
+local function OnFiveSecondUpdate(_, elapsed)
+    State.fsrAcc = (State.fsrAcc or 0) + (elapsed or 0)
+    if State.fsrAcc < 0.05 then
+        return
+    end
+    State.fsrAcc = 0
     local remaining = State.fiveSecondEnd - GetTime()
     local bar = GetFiveSecondBar()
     local fiveSecondFrame = State.fiveSecondFrame
@@ -483,7 +582,11 @@ local function OnFiveSecondUpdate()
     local width = bar:GetWidth() or 0
     fiveSecondFrame.Marker:ClearAllPoints()
     fiveSecondFrame.Marker:SetPoint("CENTER", fiveSecondFrame, "LEFT", progress * width, 0)
-    fiveSecondFrame.Text:SetText(format("%.1f", remaining))
+    local tenths = math.floor(remaining * 10 + 0.5)
+    if State.lastFsrTenths ~= tenths then
+        State.lastFsrTenths = tenths
+        fiveSecondFrame.Text:SetText(format("%.1f", tenths / 10))
+    end
     fiveSecondFrame:Show()
 end
 
@@ -561,8 +664,10 @@ local function InitFiveSecondRule()
 end
 
 local function OnPowerEvent(_, event, _, powerType)
-    if (event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT") and powerType ~= "MANA" then
-        return
+    if event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT" or event == "UNIT_MAXPOWER" then
+        if powerType ~= "MANA" and powerType ~= "ENERGY" then
+            return
+        end
     end
     UpdateManaBar()
 end
@@ -574,6 +679,7 @@ local function RegisterDruidEvents()
     end
     frame:RegisterUnitEvent("UNIT_POWER_UPDATE", "player")
     frame:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player")
+    frame:RegisterUnitEvent("UNIT_MAXPOWER", "player")
     frame:RegisterUnitEvent("UNIT_DISPLAYPOWER", "player")
     frame:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
     frame:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -588,6 +694,7 @@ local function UnregisterDruidEvents()
     end
     frame:UnregisterEvent("UNIT_POWER_UPDATE")
     frame:UnregisterEvent("UNIT_POWER_FREQUENT")
+    frame:UnregisterEvent("UNIT_MAXPOWER")
     frame:UnregisterEvent("UNIT_DISPLAYPOWER")
     frame:UnregisterEvent("UPDATE_SHAPESHIFT_FORM")
     frame:UnregisterEvent("CVAR_UPDATE")

@@ -85,6 +85,16 @@ local PIN_PATTERNS = {
     "^EasyFind",
 }
 
+local SKIP_PATTERNS = {
+    "VehicleLeave",
+    "LeaveVehicle",
+    "EarlyLanding",
+    "TaxiButton",
+    "^MiniMapTaxi",
+    "^MinimapTaxi",
+    "^MinimapZoom",
+}
+
 local SKIP_NAMES = {
     XiusMinimapCollectorButton = true,
     XiusMinimapCollectorContainer = true,
@@ -95,6 +105,7 @@ local SKIP_NAMES = {
     MiniMapWorldMapButton = true,
     MiniMapVoiceChatFrame = true,
     QueueStatusMinimapButton = true,
+    QueueStatusButton = true,
     MiniMapLFGFrame = true,
     MiniMapInstanceDifficulty = true,
     GuildInstanceDifficulty = true,
@@ -106,6 +117,15 @@ local SKIP_NAMES = {
     MinimapZoneTextButton = true,
     MiniMapMailBorder = true,
     MiniMapTrackingButton = true,
+    MinimapZoomIn = true,
+    MinimapZoomOut = true,
+    MainMenuBarVehicleLeaveButton = true,
+    MiniMapTaxiButton = true,
+    MinimapTaxiButton = true,
+    TaxiEarlyLandingButton = true,
+    AddonCompartmentFrame = true,
+    ExpansionLandingPageMinimapButton = true,
+    GarrisonLandingPageMinimapButton = true,
     QuestieFrameGroup = true,
     SimpleRoutesMinimapLayer = true,
 }
@@ -379,6 +399,9 @@ local function LooksLikeMinimapButton(frame)
         return false
     end
     if MatchesAny(name, PIN_PATTERNS) then
+        return false
+    end
+    if MatchesAny(name, SKIP_PATTERNS) then
         return false
     end
     if MatchesAny(name, BUTTON_PATTERNS) then

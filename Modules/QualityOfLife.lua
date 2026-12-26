@@ -185,6 +185,7 @@ Data.defaults = {
     easyDestroy = false,
     hideErrors = false,
     hideTalkingHead = false,
+    hideObjectives = false,
     muteMountEmotes = false,
     classNameBg = false,
     durability = true,
@@ -199,7 +200,6 @@ Data.defaults = {
     hideBlizzardPartyRaid = false,
     pvpAfkWarning = true,
     pvpAfkSound = false,
-    disenchantValue = true,
 }
 
 State.groupFramesPending = false
@@ -2346,6 +2346,7 @@ function H.ApplyPresentation()
     if TalkingHeadFrame and H.On("hideTalkingHead") then
         pcall(TalkingHeadFrame.Hide, TalkingHeadFrame)
     end
+    H.ApplyObjectives()
     if C_TalkingHead and C_TalkingHead.SetConversationsDeferred then
         pcall(C_TalkingHead.SetConversationsDeferred, H.On("hideTalkingHead"))
     end
@@ -2401,6 +2402,85 @@ function H.RestoreGroupFrames()
     end
     if type(CompactRaidFrameManager_UpdateShown) == "function" then
         pcall(CompactRaidFrameManager_UpdateShown)
+    end
+end
+
+local OBJECTIVE_FRAMES = {
+    "ObjectiveTrackerFrame",
+    "WatchFrame",
+    "QuestWatchFrame",
+}
+
+function H.ObjectiveFrameList()
+    local list = State.objectiveFrames
+    if not list then
+        list = {}
+        State.objectiveFrames = list
+    end
+    wipe(list)
+    for i = 1, #OBJECTIVE_FRAMES do
+        local frame = _G[OBJECTIVE_FRAMES[i]]
+        if frame then
+            list[#list + 1] = frame
+        end
+    end
+    return list
+end
+
+function H.HookObjectiveFrame(frame)
+    if not frame or not State.objectiveHooked then
+        State.objectiveHooked = State.objectiveHooked or {}
+    end
+    if not frame or State.objectiveHooked[frame] or not frame.HookScript then
+        return
+    end
+    local ok = pcall(frame.HookScript, frame, "OnShow", function(self)
+        if not H.On("hideObjectives") then
+            return
+        end
+        if H.InFight() then
+            State.objectivesPending = true
+            pcall(self.SetAlpha, self, 0)
+            return
+        end
+        pcall(self.Hide, self)
+    end)
+    if ok then
+        State.objectiveHooked[frame] = true
+    end
+end
+
+function H.ApplyObjectives()
+    local hide = H.On("hideObjectives")
+    if not hide and not State.objectivesHiddenByUs and not State.objectivesPending then
+        return
+    end
+    local frames = H.ObjectiveFrameList()
+    if H.InFight() then
+        State.objectivesPending = true
+        if hide then
+            for i = 1, #frames do
+                H.HookObjectiveFrame(frames[i])
+                pcall(frames[i].SetAlpha, frames[i], 0)
+            end
+        end
+        return
+    end
+    State.objectivesPending = false
+    for i = 1, #frames do
+        local frame = frames[i]
+        H.HookObjectiveFrame(frame)
+        if hide then
+            pcall(frame.SetAlpha, frame, 1)
+            pcall(frame.Hide, frame)
+            State.objectivesHiddenByUs = true
+        elseif State.objectivesHiddenByUs then
+            pcall(frame.SetAlpha, frame, 1)
+            pcall(frame.Show, frame)
+        end
+    end
+    if not hide then
+        State.objectivesHiddenByUs = false
     end
 end
 
@@ -3555,6 +3635,7 @@ end
 function QOL:Apply()
     H.DB()
     H.ApplyPresentation()
+    H.ApplyObjectives()
     H.ApplyGroupFrames()
     if QOL.SyncEvents then
         QOL:SyncEvents()
@@ -3630,6 +3711,7 @@ function H.InstallHooks()
             end
         end)
     end
+    H.ApplyObjectives()
     if type(QuestLogQuests_Update) == "function" then
         hooksecurefunc("QuestLogQuests_Update", H.DecorateClassicLog)
     end
@@ -3794,6 +3876,9 @@ State.qolEventFrame:SetScript("OnEvent", function(_, event, first, second, third
     if event == "ADDON_LOADED" and H.HidePartyRaid() then
         H.ApplyGroupFrames()
     end
+    if event == "ADDON_LOADED" and (loadedName == "Blizzard_ObjectiveTracker" or H.On("hideObjectives")) then
+        H.ApplyObjectives()
+    end
     if event == "ADDON_LOADED" and loadedName == "XiusCore" then
         H.DB()
         H.InstallHooks()
@@ -3806,6 +3891,9 @@ State.qolEventFrame:SetScript("OnEvent", function(_, event, first, second, third
     elseif event == "PLAYER_LOGIN" then
         QOL:Apply()
     elseif event == "PLAYER_ENTERING_WORLD" then
+        if H.On("hideObjectives") or State.objectivesPending then
+            H.ApplyObjectives()
+        end
         if State.presentationPending or State.paintPending then
             H.ApplyPresentation()
         elseif H.On("classNameBg") then
@@ -3905,6 +3993,9 @@ State.qolEventFrame:SetScript("OnEvent", function(_, event, first, second, third
     elseif event == "PLAYER_REGEN_ENABLED" then
         if State.groupFramesPending then
             H.ApplyGroupFrames()
+        end
+        if State.objectivesPending then
+            H.ApplyObjectives()
         end
         if State.presentationPending then
             H.ApplyPresentation()

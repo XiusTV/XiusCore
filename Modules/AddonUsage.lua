@@ -514,6 +514,15 @@ function ns.Usage:PageVisible()
     return host:IsVisible() and true or false
 end
 
+local function OnUsageSampleTimer()
+    ns.Usage.timerPending = false
+    if ns.Usage.paused or not ns.Usage.live or not ns.Usage:PageVisible() then
+        return
+    end
+    ns.Usage:Sample()
+    ns.Usage:Schedule()
+end
+
 function ns.Usage:Schedule()
     if self.timerPending or self.paused or not self.live or not self:PageVisible() then
         return
@@ -522,14 +531,7 @@ function ns.Usage:Schedule()
         return
     end
     self.timerPending = true
-    C_Timer.After(self.INTERVAL or 1.5, function()
-        ns.Usage.timerPending = false
-        if ns.Usage.paused or not ns.Usage.live or not ns.Usage:PageVisible() then
-            return
-        end
-        ns.Usage:Sample()
-        ns.Usage:Schedule()
-    end)
+    C_Timer.After(self.INTERVAL or 1.5, OnUsageSampleTimer)
 end
 
 function ns.Usage:Start()

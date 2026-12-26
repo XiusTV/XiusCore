@@ -13,16 +13,16 @@ Install Core first, then enable only the companion modules you want. Every modul
 - **Unified settings workspace** — Movable, resizable, searchable dark-mode config window that lists every installed Xius addon in one place
 - **Global frame unlock** — Unlock and drag registered Xius HUD frames together (`/xius unlock`, **Unlock Frames**, or right-click the minimap icon); frames re-lock when you close unlock mode
 - **Profile management** — Switch between account-wide and per-character profiles across the suite
-- **Shared services** — Lazy combat-safe helpers other Xius addons use (inventory/spec caches, tooltip bus, combat gate, secret-value guards, zone/roster buses, and more)
+- **Shared services** — Lazy combat-safe helpers other Xius addons use (inventory/spec caches, tooltip bus, combat gate, secret-value guards, zone/roster buses, vendor sell cache, optional market-price hook, and more)
 - **Account gold tracker** — Hover the bag coin display (or run `/xius gold`) for class-colored gold totals across characters and realms
-- **Class QoL** — Class tools under `/xius class`, starting with a Druid mana bar (forms + five-second rule)
+- **Class QoL** — Class tools under `/xius class`, starting with a Druid mana bar in forms, an energy bar in caster form, and the five-second rule
 - **Persistent chat history** — Keeps recent chat lines across reloads/relogs (Combat Log excluded), with clickable links preserved
 - **Addon usage profiler** — On-demand memory/CPU table with search, suite filter, sorting, and garbage collection (idle when closed)
 - **Optional Quality of Life toolkit**
   - Loot & vendors: faster auto-loot, auto-sell grays, auto-repair
   - Training & quests: Train All, quest log collapse on the map, difficulty-colored quest levels, optional auto-accept/turn-in and related helpers
   - Social & group: default role, whisper-keyword invites, friend/guild auto-accept, stranger invite/duel blocking, battleground auto-release
-  - Interface & combat: hide Blizzard party/raid frames, class-colored name backgrounds, durability readout, auto-stand/dismount, easy destroy, error-text hiding, mount/train emote muting
+  - Interface & combat: hide Blizzard party/raid frames, hide the All Objectives tracker, class-colored name backgrounds, durability readout, auto-stand/dismount, easy destroy, error-text hiding, mount/train emote muting
   - Minimap buttons: collect addon minimap icons into one movable X button, with layout, scale, auto-close, include/ignore, and slash commands
 - **Minimap / compartment access** — Left-click opens settings; right-click toggles frame unlock
 

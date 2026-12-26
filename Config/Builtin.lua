@@ -102,11 +102,6 @@ Lib:RegisterModule({
             end, function(value)
                 SetQoL("repairMode", value)
             end)
-            api:AddCheckbox("Show disenchant value on item tooltips", function()
-                return Flag("disenchantValue", true)
-            end, function(value)
-                SetQoL("disenchantValue", value)
-            end, "Displays expected auction house disenchant value on eligible equipment tooltips (hold Shift for material breakdown).")
         elseif activeTab == "automation" then
             api:AddSection("PvP AFK")
             api:AddCheckbox("PvP AFK 30s Countdown Warning", function()
@@ -298,6 +293,11 @@ Lib:RegisterModule({
             end, function(value)
                 SetQoL("hideTalkingHead", value)
             end)
+            api:AddCheckbox("Hide objectives", function()
+                return Flag("hideObjectives", false)
+            end, function(value)
+                SetQoL("hideObjectives", value)
+            end, "Hides the All Objectives tracker on the right side of the screen. Uncheck to show it again.")
             api:AddCheckbox("Mute mount and train emotes", function()
                 return Flag("muteMountEmotes", false)
             end, function(value)
@@ -566,12 +566,12 @@ Lib:RegisterModule({
             return Flag("enabled", false)
         end, function(value)
             SetDruidMana("enabled", value)
-        end, "Mana bar under the player frame in cat, bear, or boomkin.")
+        end, "Mana bar under the player frame in cat, bear, or boomkin. In caster form, an energy bar shows energy refilling.")
         api:AddCheckbox("Always show text", function()
             return Flag("alwaysShowText", false)
         end, function(value)
             SetDruidMana("alwaysShowText", value)
-        end, "Keep mana text visible when Status Text is None; otherwise follows that setting (mouseover still shows it).")
+        end, "Keep mana or energy text visible when Status Text is None; otherwise follows that setting (mouseover still shows it).")
 
         local showFsr = true
         if DM and DM.HasFiveSecondRule then
@@ -604,7 +604,11 @@ Lib:RegisterModule({
         general.chat = true
         general.moverGrid = true
         general.moverSnap = true
+        general.uiTheme = "blizzard_modern"
         general.accent = { r = 0.898039, g = 0.662745, b = 0.235294 }
+        if Lib.SetTheme then
+            Lib:SetTheme("blizzard_modern")
+        end
         if XiusUI.Media and XiusUI.Media.ApplyAccent then
             XiusUI.Media:ApplyAccent(general.accent.r, general.accent.g, general.accent.b)
         end
@@ -633,6 +637,18 @@ Lib:RegisterModule({
     buildContent = function(_, api)
         local general = GeneralDB()
         api:AddSection("Minimap & Window")
+        api:AddDropdown("UI Style", Lib.THEMES or {
+            { value = "blizzard_modern", text = "Blizzard Modern" },
+            { value = "blizzard_classic", text = "Blizzard Classic" },
+        }, function()
+            return Lib.GetTheme and Lib:GetTheme() or "blizzard_modern"
+        end, function(value)
+            if Lib.SetTheme then
+                Lib:SetTheme(value)
+            else
+                general.uiTheme = value
+            end
+        end, "Global UI theme applied live across all Xius windows, borders, and HUD frames.")
         api:AddCheckbox("Show Minimap Button", function()
             return general.showMinimap ~= false
         end, function(value)

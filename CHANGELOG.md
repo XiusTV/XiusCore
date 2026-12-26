@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.6
+
+### Added
+- Shared GPS arrow HUD for navigation waypoints.
+- Blizzard Modern and Classic theme helpers for frames, status bars, slots, and title accents.
+- Per-unit player debuff cache, including nameplates.
+- Shared combat-feed callbacks for kill, XP, honor, and death chat.
+- Quality of Life toggle to hide the All Objectives tracker.
+- Druid secondary bar now shows energy under the player frame in caster form.
+- Shared vendor sell price, money formatting, and item-name cache helpers, plus an optional market-price hook.
+
+### Changed
+- Disenchant value tooltips now live outside Core.
+- Minimap button middle-click can toggle a companion guide window when that window is loaded.
+
+### Fixed
+- Account Gold saves each character's purse from a plain GetMoney() read and retries login zeros for 30 seconds before writing them.
+- Chat history window count is read as a plain number.
+
 ## 1.5.0
 
 ### Added

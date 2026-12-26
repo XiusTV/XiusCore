@@ -23,6 +23,10 @@ local addonName, ns = ...
       XiusCore:FrameHasSecrets(frame)
       XiusCore:TooltipHasSecrets(tooltip)
       XiusCore:CanSkinFrame(frame)
+      XiusCore:GetMarketPrice(itemIDOrLink)
+      XiusCore:SetMarketPriceProvider(fn)
+      XiusCore:GetVendorSellPrice(itemIDOrLink)
+      XiusCore:FormatMoney(copper)
 
     Built-in services (dormant until UseService):
       ItemScanner, InventoryCache, SpecTracker, TooltipBus,
@@ -271,9 +275,13 @@ S.CALLBACK_PRODUCERS = {
     XIUS_QUESTLOG_UPDATED = "QuestCache",
     XIUS_PLAYER_AURA_UPDATED = "AuraCache",
     XIUS_GROUP_AURA_UPDATED = "AuraCache",
+    XIUS_UNIT_AURA_UPDATED = "AuraCache",
     XIUS_TARGET_CHANGED = "AuraCache",
     XIUS_COMBAT_ENTER = "CombatGate",
     XIUS_COMBAT_LEAVE = "CombatGate",
+    XIUS_PLAYER_META_UPDATED = "PlayerMeta",
+    XIUS_MONEY_UPDATED = "MoneyBus",
+    XIUS_COMBAT_FEED = "CombatFeed",
 }
 
 function XiusCore:RegisterCallback(event, owner, fn)
@@ -1222,13 +1230,17 @@ function S.MakeInventory()
         S.InvOnEvent(state, event, unit)
     end)
     S.Register(state.frame, {
-        "UNIT_INVENTORY_CHANGED",
         "PLAYER_EQUIPMENT_CHANGED",
         "BAG_UPDATE_DELAYED",
         "BANKFRAME_OPENED",
         "BANKFRAME_CLOSED",
         "PLAYER_ENTERING_WORLD",
     })
+    if state.frame.RegisterUnitEvent then
+        pcall(state.frame.RegisterUnitEvent, state.frame, "UNIT_INVENTORY_CHANGED", "player")
+    else
+        pcall(state.frame.RegisterEvent, state.frame, "UNIT_INVENTORY_CHANGED")
+    end
     S.InvSchedule(state)
     return {
         frame = state.frame,
@@ -1676,9 +1688,13 @@ function S.MakeSpec()
         "ACTIVE_TALENT_GROUP_CHANGED",
         "TRAIT_CONFIG_UPDATED",
         "UPDATE_SHAPESHIFT_FORM",
-        "UNIT_STATS",
         "PLAYER_DAMAGE_DONE_MODS",
     })
+    if state.frame.RegisterUnitEvent then
+        pcall(state.frame.RegisterUnitEvent, state.frame, "UNIT_STATS", "player")
+    else
+        pcall(state.frame.RegisterEvent, state.frame, "UNIT_STATS")
+    end
     S.SpecSchedule(state)
     return {
         frame = state.frame,
@@ -3596,14 +3612,15 @@ function S.ScanUnitHelpfulAuras(state, unit)
     return cache
 end
 
-function S.ScanTargetPlayerDebuffs(state)
-    local list = state.targetDebuffs
-    local pool = state.debuffPool
+function S.ScanUnitPlayerDebuffs(unit, list, pool)
     S.Wipe(list)
     local n = 0
-    if UnitExists and UnitExists("target") and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+    if type(unit) ~= "string" or unit == "" then
+        return list
+    end
+    if UnitExists and UnitExists(unit) and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
         for i = 1, 40 do
-            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "target", i, "HARMFUL|PLAYER")
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HARMFUL|PLAYER")
             if not ok or type(aura) ~= "table" then
                 break
             end
@@ -3623,21 +3640,78 @@ function S.ScanTargetPlayerDebuffs(state)
                     row.spellId = sid
                     row.expirationTime = expTime
                     row.duration = dur
+                    row.unit = unit
                     list[n] = row
                 end
             end
         end
     end
-    state.targetDirty = false
     return list
+end
+
+function S.ScanTargetPlayerDebuffs(state)
+    S.ScanUnitPlayerDebuffs("target", state.targetDebuffs, state.debuffPool)
+    state.targetDirty = false
+    return state.targetDebuffs
+end
+
+function S.AuraUnitCache(state, unit)
+    local cache = state.debuffUnits[unit]
+    if not cache then
+        cache = { list = {}, pool = {}, dirty = true }
+        state.debuffUnits[unit] = cache
+    end
+    return cache
+end
+
+function S.FillAuraUnits(state)
+    local units = state.auraUnits
+    S.Wipe(units)
+    units[#units + 1] = "player"
+    units[#units + 1] = "target"
+    units[#units + 1] = "focus"
+    if state.groupEnabled then
+        for i = 1, 4 do
+            units[#units + 1] = "party" .. i
+        end
+        for i = 1, 40 do
+            units[#units + 1] = "raid" .. i
+        end
+    end
+    if state.platesEnabled then
+        for i = 1, 40 do
+            units[#units + 1] = "nameplate" .. i
+        end
+    end
+    return units
+end
+
+function S.BindAuraUnits(state)
+    local frame = state.frame
+    if not frame then
+        return
+    end
+    pcall(frame.UnregisterEvent, frame, "UNIT_AURA")
+    local units = S.FillAuraUnits(state)
+    if frame.RegisterUnitEvent then
+        local ok = pcall(frame.RegisterUnitEvent, frame, "UNIT_AURA", unpack(units))
+        if not ok then
+            pcall(frame.RegisterEvent, frame, "UNIT_AURA")
+        end
+    else
+        pcall(frame.RegisterEvent, frame, "UNIT_AURA")
+    end
 end
 
 function S.MakeAuraCache()
     local state = {
         playerDirty = true,
         targetDirty = true,
+        focusDirty = true,
         groupEnabled = false,
+        platesEnabled = false,
         groupPending = false,
+        unitAuraPending = false,
         playerByID = {},
         playerByName = {},
         playerMetaByID = {},
@@ -3647,6 +3721,9 @@ function S.MakeAuraCache()
         unitCaches = {},
         targetDebuffs = {},
         debuffPool = {},
+        debuffUnits = {},
+        auraUnits = {},
+        pendingUnits = {},
         frame = CreateFrame("Frame"),
     }
     local function ScheduleGroupFire()
@@ -3659,9 +3736,26 @@ function S.MakeAuraCache()
             XiusCore:FireCallback("XIUS_GROUP_AURA_UPDATED")
         end)
     end
+    local function ScheduleUnitAuraFire()
+        if state.unitAuraPending then
+            return
+        end
+        state.unitAuraPending = true
+        S.After(0.05, function()
+            state.unitAuraPending = false
+            for unit in pairs(state.pendingUnits) do
+                state.pendingUnits[unit] = nil
+                XiusCore:FireCallback("XIUS_UNIT_AURA_UPDATED", unit)
+            end
+        end)
+    end
     state.frame:SetScript("OnEvent", function(_, event, unit)
         if event == "UNIT_AURA" then
             if S.Hidden(unit) then
+                return
+            end
+            unit = S.Str(unit)
+            if not unit then
                 return
             end
             if unit == "player" then
@@ -3669,7 +3763,11 @@ function S.MakeAuraCache()
                 XiusCore:FireCallback("XIUS_PLAYER_AURA_UPDATED")
             elseif unit == "target" then
                 state.targetDirty = true
-            elseif state.groupEnabled and type(unit) == "string" then
+            elseif unit == "focus" then
+                state.focusDirty = true
+                local cache = S.AuraUnitCache(state, "focus")
+                cache.dirty = true
+            elseif state.groupEnabled then
                 local head = unit:sub(1, 5)
                 if head == "party" or unit:sub(1, 4) == "raid" then
                     local c = state.unitCaches[unit]
@@ -3679,9 +3777,20 @@ function S.MakeAuraCache()
                     ScheduleGroupFire()
                 end
             end
+            if state.platesEnabled and unit:sub(1, 9) == "nameplate" then
+                local cache = S.AuraUnitCache(state, unit)
+                cache.dirty = true
+            end
+            state.pendingUnits[unit] = true
+            ScheduleUnitAuraFire()
         elseif event == "PLAYER_TARGET_CHANGED" then
             state.targetDirty = true
             XiusCore:FireCallback("XIUS_TARGET_CHANGED")
+        elseif event == "PLAYER_FOCUS_CHANGED" then
+            state.focusDirty = true
+            local cache = S.AuraUnitCache(state, "focus")
+            cache.dirty = true
+            XiusCore:FireCallback("XIUS_UNIT_AURA_UPDATED", "focus")
         elseif event == "GROUP_ROSTER_UPDATE" then
             for _, c in pairs(state.unitCaches) do
                 c.dirty = true
@@ -3692,24 +3801,31 @@ function S.MakeAuraCache()
         else
             state.playerDirty = true
             state.targetDirty = true
+            state.focusDirty = true
             for _, c in pairs(state.unitCaches) do
                 c.dirty = true
             end
+            for _, cache in pairs(state.debuffUnits) do
+                cache.dirty = true
+            end
         end
     end)
-    S.Register(state.frame, { "PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED" })
-    if state.frame.RegisterUnitEvent then
-        pcall(state.frame.RegisterUnitEvent, state.frame, "UNIT_AURA", "player", "target")
-    else
-        pcall(state.frame.RegisterEvent, state.frame, "UNIT_AURA")
-    end
+    S.Register(state.frame, { "PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED" })
+    S.BindAuraUnits(state)
     local function EnableGroupAuras()
         if state.groupEnabled then
             return
         end
         state.groupEnabled = true
-        pcall(state.frame.RegisterEvent, state.frame, "UNIT_AURA")
+        S.BindAuraUnits(state)
         pcall(state.frame.RegisterEvent, state.frame, "GROUP_ROSTER_UPDATE")
+    end
+    local function EnableNameplateAuras()
+        if state.platesEnabled then
+            return
+        end
+        state.platesEnabled = true
+        S.BindAuraUnits(state)
     end
     return {
         frame = state.frame,
@@ -3816,6 +3932,33 @@ function S.MakeAuraCache()
             end
             return state.targetDebuffs
         end,
+        GetUnitPlayerDebuffs = function(_, unit)
+            unit = S.Str(unit)
+            if not unit then
+                return nil
+            end
+            if unit == "target" then
+                if state.targetDirty then
+                    S.ScanTargetPlayerDebuffs(state)
+                end
+                return state.targetDebuffs
+            end
+            local cache = S.AuraUnitCache(state, unit)
+            if cache.dirty or (unit == "focus" and state.focusDirty) then
+                S.ScanUnitPlayerDebuffs(unit, cache.list, cache.pool)
+                cache.dirty = false
+                if unit == "focus" then
+                    state.focusDirty = false
+                end
+            end
+            return cache.list
+        end,
+        EnableGroupAuras = function()
+            EnableGroupAuras()
+        end,
+        EnableNameplateAuras = function()
+            EnableNameplateAuras()
+        end,
         Refresh = function(_, unit)
             if not unit or unit == "player" then
                 S.ScanPlayerAuras(state)
@@ -3825,8 +3968,267 @@ function S.MakeAuraCache()
             end
             if unit and unit ~= "player" and unit ~= "target" then
                 S.ScanUnitHelpfulAuras(state, unit)
+                local cache = S.AuraUnitCache(state, unit)
+                S.ScanUnitPlayerDebuffs(unit, cache.list, cache.pool)
+                cache.dirty = false
             end
         end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- PlayerMeta — one player name/class/level snapshot
+---------------------------------------------------------------------------
+
+function S.MakePlayerMeta()
+    local snap = {
+        name = nil,
+        realm = nil,
+        class = nil,
+        level = 0,
+        time = 0,
+    }
+    local dirty = true
+    local frame = CreateFrame("Frame")
+    local function Rebuild()
+        local name, realm
+        if UnitFullName then
+            local ok, n, r = pcall(UnitFullName, "player")
+            if ok then
+                name = S.Str(n)
+                realm = S.Str(r)
+            end
+        end
+        if not name and UnitName then
+            local ok, n = pcall(UnitName, "player")
+            name = ok and S.Str(n) or nil
+        end
+        if not realm and GetRealmName then
+            local ok, r = pcall(GetRealmName)
+            realm = ok and S.Str(r) or nil
+        end
+        local classFile
+        if UnitClass then
+            local ok, _, cf = pcall(UnitClass, "player")
+            classFile = ok and S.Str(cf) or nil
+        end
+        local level = 0
+        if UnitLevel then
+            local ok, lv = pcall(UnitLevel, "player")
+            level = (ok and S.Num(lv)) or 0
+        end
+        snap.name = name
+        snap.realm = realm
+        snap.class = classFile
+        snap.level = level
+        snap.time = (GetTime and S.Num(GetTime())) or 0
+        dirty = false
+        XiusCore:FireCallback("XIUS_PLAYER_META_UPDATED", snap)
+        return snap
+    end
+    frame:SetScript("OnEvent", function(_, event, unit)
+        if event == "UNIT_NAME_UPDATE" then
+            local u = S.Str(unit)
+            if u and u ~= "player" then
+                return
+            end
+        end
+        dirty = true
+        Rebuild()
+    end)
+    S.Register(frame, { "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "UNIT_NAME_UPDATE" })
+    return {
+        frame = frame,
+        Get = function()
+            if dirty then
+                Rebuild()
+            end
+            return snap
+        end,
+        Refresh = Rebuild,
+    }
+end
+
+---------------------------------------------------------------------------
+-- ItemMetaCache — bounded item name/quality/iLvl/type lookups
+---------------------------------------------------------------------------
+
+function S.MakeItemMetaCache()
+    local cache = {}
+    local count = 0
+    local frame = CreateFrame("Frame")
+    frame:SetScript("OnEvent", function(_, _, itemID)
+        itemID = S.Num(itemID)
+        if not itemID then
+            return
+        end
+        local needle = "item:" .. itemID
+        for key in pairs(cache) do
+            if key == itemID or key == ("id:" .. itemID) or (type(key) == "string" and key:find(needle, 1, true)) then
+                cache[key] = nil
+                if count > 0 then
+                    count = count - 1
+                end
+            end
+        end
+    end)
+    pcall(frame.RegisterEvent, frame, "GET_ITEM_INFO_RECEIVED")
+    local function Read(query)
+        local name, quality, itemLevel, itemType, subType, equipLoc, icon, classID, link
+        if C_Item and C_Item.GetItemInfo then
+            local ok, n, itemLink, q, iLvl, _, iType, iSub, _, iEquip, iTex, _, iClass = pcall(C_Item.GetItemInfo, query)
+            if ok then
+                name = S.Str(n)
+                link = S.Str(itemLink)
+                quality = S.Num(q)
+                itemLevel = S.Num(iLvl)
+                itemType = S.Str(iType)
+                subType = S.Str(iSub)
+                equipLoc = S.Str(iEquip)
+                icon = S.Num(iTex) or S.Str(iTex)
+                classID = S.Num(iClass)
+            end
+        elseif GetItemInfo then
+            local ok, n, itemLink, q, iLvl, _, iType, iSub, _, iEquip, iTex, _, iClass = pcall(GetItemInfo, query)
+            if ok then
+                name = S.Str(n)
+                link = S.Str(itemLink)
+                quality = S.Num(q)
+                itemLevel = S.Num(iLvl)
+                itemType = S.Str(iType)
+                subType = S.Str(iSub)
+                equipLoc = S.Str(iEquip)
+                icon = S.Num(iTex) or S.Str(iTex)
+                classID = S.Num(iClass)
+            end
+        end
+        if C_Item and C_Item.GetItemInfoInstant then
+            local ok, _, iType, iSub, iEquip, iTex, iClass = pcall(C_Item.GetItemInfoInstant, query)
+            if ok then
+                itemType = itemType or S.Str(iType)
+                subType = subType or S.Str(iSub)
+                equipLoc = equipLoc or S.Str(iEquip)
+                icon = icon or S.Num(iTex) or S.Str(iTex)
+                classID = classID or S.Num(iClass)
+            end
+        end
+        if link and C_Item and C_Item.GetDetailedItemLevelInfo then
+            local ok, eff = pcall(C_Item.GetDetailedItemLevelInfo, link)
+            local n = ok and S.Num(eff)
+            if n and n > 0 then
+                itemLevel = n
+            end
+        end
+        return name, quality, itemLevel, itemType, subType, equipLoc, icon, classID, link
+    end
+    return {
+        frame = frame,
+        Get = function(_, linkOrID)
+            local key = S.Str(linkOrID) or (S.Num(linkOrID) and ("id:" .. S.Num(linkOrID)))
+            if not key then
+                return nil
+            end
+            local hit = cache[key]
+            if hit then
+                return hit
+            end
+            local query = S.Str(linkOrID) or S.Num(linkOrID)
+            local name, quality, itemLevel, itemType, subType, equipLoc, icon, classID, link = Read(query)
+            if not name then
+                local itemID = S.ResolveItemID and S.ResolveItemID(linkOrID)
+                if itemID and C_Item and C_Item.RequestLoadItemDataByID then
+                    pcall(C_Item.RequestLoadItemDataByID, itemID)
+                end
+                return nil
+            end
+            local row = {
+                name = name,
+                quality = quality,
+                itemLevel = itemLevel,
+                itemType = itemType,
+                subType = subType,
+                equipLoc = equipLoc,
+                icon = icon,
+                classID = classID,
+                link = link,
+            }
+            if count >= 512 then
+                S.Wipe(cache)
+                count = 0
+            end
+            cache[key] = row
+            count = count + 1
+            return row
+        end,
+        Clear = function()
+            S.Wipe(cache)
+            count = 0
+        end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- MoneyBus — one PLAYER_MONEY snapshot
+---------------------------------------------------------------------------
+
+function S.MakeMoneyBus()
+    local copper = nil
+    local pending = false
+    local frame = CreateFrame("Frame")
+    local function Read()
+        if GetMoney then
+            local ok, value = pcall(GetMoney)
+            copper = (ok and S.Num(value)) or copper
+        end
+        XiusCore:FireCallback("XIUS_MONEY_UPDATED", copper)
+        return copper
+    end
+    frame:SetScript("OnEvent", function()
+        if pending then
+            return
+        end
+        pending = true
+        S.After(0.05, function()
+            pending = false
+            Read()
+        end)
+    end)
+    S.Register(frame, { "PLAYER_ENTERING_WORLD", "PLAYER_MONEY" })
+    return {
+        frame = frame,
+        Get = function()
+            if copper == nil then
+                Read()
+            end
+            return copper or 0
+        end,
+        Refresh = Read,
+    }
+end
+
+---------------------------------------------------------------------------
+-- CombatFeed — kill/death chat and PARTY_KILL. Never registers CLEU.
+---------------------------------------------------------------------------
+
+function S.MakeCombatFeed()
+    local frame = CreateFrame("Frame")
+    frame:SetScript("OnEvent", function(_, event, ...)
+        XiusCore:FireCallback("XIUS_COMBAT_FEED", event, ...)
+    end)
+    S.Register(frame, {
+        "PARTY_KILL",
+        "CHAT_MSG_COMBAT_HOSTILE_DEATH",
+        "CHAT_MSG_COMBAT_XP_GAIN",
+        "CHAT_MSG_COMBAT_HONOR_GAIN",
+        "PLAYER_PVP_KILLS_CHANGED",
+    })
+    if frame.RegisterUnitEvent then
+        pcall(frame.RegisterUnitEvent, frame, "UNIT_DIED", "target")
+    else
+        pcall(frame.RegisterEvent, frame, "UNIT_DIED")
+    end
+    return {
+        frame = frame,
     }
 end
 
@@ -3847,6 +4249,10 @@ XiusCore.Service = {
     SpellCache = "SpellCache",
     QuestCache = "QuestCache",
     AuraCache = "AuraCache",
+    PlayerMeta = "PlayerMeta",
+    ItemMetaCache = "ItemMetaCache",
+    MoneyBus = "MoneyBus",
+    CombatFeed = "CombatFeed",
 }
 
 XiusCore.Callback = {
@@ -3860,9 +4266,13 @@ XiusCore.Callback = {
     QuestLog = "XIUS_QUESTLOG_UPDATED",
     PlayerAura = "XIUS_PLAYER_AURA_UPDATED",
     GroupAura = "XIUS_GROUP_AURA_UPDATED",
+    UnitAura = "XIUS_UNIT_AURA_UPDATED",
     TargetChanged = "XIUS_TARGET_CHANGED",
     CombatEnter = "XIUS_COMBAT_ENTER",
     CombatLeave = "XIUS_COMBAT_LEAVE",
+    PlayerMeta = "XIUS_PLAYER_META_UPDATED",
+    Money = "XIUS_MONEY_UPDATED",
+    CombatFeed = "XIUS_COMBAT_FEED",
     OpenInstanceBoss = "XIUS_OPEN_INSTANCE_BOSS",
     SaveGearSet = "XIUS_SAVE_GEARSET",
 }
@@ -3879,3 +4289,173 @@ XiusCore:RegisterService("RosterBus", S.MakeRosterBus)
 XiusCore:RegisterService("SpellCache", S.MakeSpellCache)
 XiusCore:RegisterService("QuestCache", S.MakeQuestCache)
 XiusCore:RegisterService("AuraCache", S.MakeAuraCache)
+XiusCore:RegisterService("PlayerMeta", S.MakePlayerMeta)
+XiusCore:RegisterService("ItemMetaCache", S.MakeItemMetaCache)
+XiusCore:RegisterService("MoneyBus", S.MakeMoneyBus)
+XiusCore:RegisterService("CombatFeed", S.MakeCombatFeed)
+
+---------------------------------------------------------------------------
+-- Shared item value helpers
+-- Vendor sell cache + optional market-price provider. Addons that scan the
+-- auction house can register a provider later; the default hook returns nil.
+---------------------------------------------------------------------------
+
+S.itemValue = S.itemValue or {
+    vendor = {},
+    names = {},
+    quality = {},
+    provider = nil,
+    frame = nil,
+}
+
+function S.ResolveItemID(itemIDOrLink)
+    local asNum = S.Num(itemIDOrLink)
+    if asNum and asNum > 0 then
+        return asNum
+    end
+    local text = S.Str(itemIDOrLink)
+    if not text then
+        return nil
+    end
+    local fromLink = S.ItemID(text)
+    if fromLink then
+        return fromLink
+    end
+    return S.Num(text)
+end
+
+function S.EnsureItemValueCache()
+    local cache = S.itemValue
+    if cache.frame then
+        return cache
+    end
+    local frame = CreateFrame("Frame")
+    pcall(frame.RegisterEvent, frame, "GET_ITEM_INFO_RECEIVED")
+    frame:SetScript("OnEvent", function(_, _, itemID)
+        itemID = S.Num(itemID)
+        if not itemID then
+            return
+        end
+        cache.vendor[itemID] = nil
+        cache.names[itemID] = nil
+        cache.quality[itemID] = nil
+    end)
+    cache.frame = frame
+    return cache
+end
+
+function S.ReadItemInfo(itemID)
+    itemID = S.Num(itemID)
+    if not itemID then
+        return nil, nil, nil, nil
+    end
+    local cache = S.EnsureItemValueCache()
+    if cache.vendor[itemID] ~= nil then
+        return cache.names[itemID], cache.vendor[itemID], cache.quality[itemID], itemID
+    end
+    local name, sell, quality, link
+    if C_Item and C_Item.GetItemInfo then
+        local ok, n, itemLink, q, _, _, _, _, _, _, _, vendorPrice = pcall(C_Item.GetItemInfo, itemID)
+        if ok then
+            name = S.Str(n)
+            link = S.Str(itemLink)
+            quality = S.Num(q)
+            sell = S.Num(vendorPrice)
+        end
+    elseif GetItemInfo then
+        local ok, n, itemLink, q, _, _, _, _, _, _, _, vendorPrice = pcall(GetItemInfo, itemID)
+        if ok then
+            name = S.Str(n)
+            link = S.Str(itemLink)
+            quality = S.Num(q)
+            sell = S.Num(vendorPrice)
+        end
+    end
+    if name or sell then
+        cache.names[itemID] = name
+        cache.vendor[itemID] = sell or 0
+        cache.quality[itemID] = quality
+    elseif C_Item and C_Item.RequestLoadItemDataByID then
+        pcall(C_Item.RequestLoadItemDataByID, itemID)
+    end
+    return name, sell, quality, link
+end
+
+function XiusCore:SetMarketPriceProvider(provider)
+    if type(provider) == "function" then
+        S.itemValue.provider = provider
+    else
+        S.itemValue.provider = nil
+    end
+end
+
+function XiusCore:GetMarketPrice(itemIDOrLink)
+    local provider = S.itemValue and S.itemValue.provider
+    if type(provider) ~= "function" then
+        return nil
+    end
+    local ok, price = pcall(provider, itemIDOrLink)
+    price = ok and S.Num(price) or nil
+    if price and price > 0 then
+        return price
+    end
+    return nil
+end
+
+function XiusCore:GetVendorSellPrice(itemIDOrLink)
+    local itemID = S.ResolveItemID(itemIDOrLink)
+    if not itemID then
+        return 0
+    end
+    local _, sell = S.ReadItemInfo(itemID)
+    return S.Num(sell) or 0
+end
+
+function XiusCore:GetItemNameCached(itemIDOrLink)
+    local itemID = S.ResolveItemID(itemIDOrLink)
+    if not itemID then
+        return nil
+    end
+    local name = S.ReadItemInfo(itemID)
+    return name
+end
+
+function XiusCore:GetItemQualityCached(itemIDOrLink)
+    local itemID = S.ResolveItemID(itemIDOrLink)
+    if not itemID then
+        return nil
+    end
+    local _, _, quality = S.ReadItemInfo(itemID)
+    return quality
+end
+
+function XiusCore:FormatMoney(copper)
+    copper = floor(S.Num(copper) or 0)
+    local sign = ""
+    if copper < 0 then
+        sign = "-"
+        copper = abs(copper)
+    end
+    if GetCoinTextureString then
+        local ok, text = pcall(GetCoinTextureString, copper, 12)
+        if ok then
+            text = S.Str(text)
+            if text then
+                return sign .. text
+            end
+        end
+    end
+    if C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString then
+        local ok, text = pcall(C_CurrencyInfo.GetCoinTextureString, copper, 12)
+        if ok then
+            text = S.Str(text)
+            if text then
+                return sign .. text
+            end
+        end
+    end
+    local g = floor(copper / 10000)
+    local s = floor((copper % 10000) / 100)
+    local c = copper % 100
+    return format("%s%dg %ds %dc", sign, g, s, c)
+end
