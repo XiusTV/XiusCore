@@ -2176,7 +2176,21 @@ function AG:SyncEvents()
             OnLiveMoney("merchant")
         end)
         XiusUI:RegisterEvent("BAG_UPDATE_DELAYED", function()
-            if AG.worldReady then
+            if not AG.worldReady then
+                return
+            end
+            if InCombatLockdown then
+                local ok, locked = pcall(InCombatLockdown)
+                if ok and locked then
+                    AG._combatGoldDirty = true
+                    return
+                end
+            end
+            Record(true, "hover")
+        end)
+        XiusUI:RegisterEvent("PLAYER_REGEN_ENABLED", function()
+            if AG._combatGoldDirty and AG.worldReady then
+                AG._combatGoldDirty = nil
                 Record(true, "hover")
             end
         end)
@@ -2214,6 +2228,7 @@ local function QueueHook()
 end
 
 XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
+    -- Live folder name is XiusCore. Keep XiusUI as a compatibility alias.
     if name == "XiusCore" or name == "XiusUI" then
         -- Install PLAYER_MONEY watcher only; do not write gold yet.
         AG:SyncEvents()

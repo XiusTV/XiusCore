@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.9
+
+### Added
+- Max Graphics is built into Core. Presets, tints, sparkles, and `/xgfx` open from the Max Graphics settings page.
+
+### Changed
+- If the old standalone Max Graphics addon is still enabled, Core leaves graphics control with that addon until it is uninstalled.
+
+## 1.5.8
+
+### Changed
+- Missing addon settings pages now name the full Xius addon and point to CurseForge, with the name highlighted in the active UI style accent.
+
+## 1.5.7
+
+### Changed
+- Avoid settings now live on the Threat Meter page. Search for avoid, threat, or meter still opens that page.
+
 ## 1.5.6
 
 ### Added

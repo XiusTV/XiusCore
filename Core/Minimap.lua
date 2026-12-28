@@ -8,6 +8,7 @@ local addonName, ns = ...
 
 local type = type
 local pcall = pcall
+local issecretvalue = issecretvalue
 local rad = math.rad
 local deg = math.deg
 local cos = math.cos
@@ -44,7 +45,20 @@ end
 local placePending = false
 
 local function InFight()
-    return InCombatLockdown and InCombatLockdown()
+    if not InCombatLockdown then
+        return false
+    end
+    local ok, locked = pcall(InCombatLockdown)
+    if not ok then
+        return true
+    end
+    if issecretvalue then
+        local sok, secret = pcall(issecretvalue, locked)
+        if sok and secret then
+            return true
+        end
+    end
+    return locked and true or false
 end
 
 local function Place()

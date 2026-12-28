@@ -15,7 +15,7 @@ local remove = table.remove
 
 XiusUI = XiusUI or {}
 
-XiusUI.VERSION = "1.5.6"
+XiusUI.VERSION = "1.5.7"
 XiusUI.TITLE = "Xius Core"
 XiusUI.isCore = true
 
@@ -287,11 +287,12 @@ XiusUI.PAGE_ORDER = {
     { id = "General", label = "General", icon = "Interface\\Icons\\INV_Misc_Gear_01" },
     { id = "Usage", label = "Addon Usage", icon = "Interface\\Icons\\INV_Gizmo_01" },
     { id = "Threat", label = "Threat Meter", icon = "Interface\\Icons\\Ability_Warrior_DefensiveStance" },
-    { id = "XPRep", label = "XP & Rep", icon = "Interface\\Icons\\INV_Misc_Coin_01" },
+    { id = "XPRep", label = "Tracker", icon = "Interface\\Icons\\INV_Misc_Coin_01" },
     { id = "Marks", label = "Marks Bar", icon = "Interface\\Icons\\Ability_Hunter_MarkedForDeath" },
     { id = "ItsDead", label = "It's Dead", icon = "Interface\\AddOns\\XiusItsDead\\icon" },
     { id = "BuffTracker", label = "Buff Tracker", icon = "Interface\\Icons\\Spell_Holy_MagicalSentry" },
     { id = "Frames", label = "Frames", icon = "Interface\\Icons\\Spell_Holy_FlashHeal" },
+    { id = "Nameplates", label = "Plates", icon = "Interface\\Icons\\Ability_Hunter_SniperShot" },
     { id = "QoL", label = "Quality of Life", icon = "Interface\\Icons\\INV_Misc_Wrench_01" },
     { id = "Maps", label = "Maps", icon = "Interface\\Icons\\INV_Misc_Map_01" },
     { id = "LFG", label = "LFG", icon = "Interface\\Icons\\INV_Misc_GroupNeedMore" },
@@ -303,7 +304,6 @@ XiusUI.PAGE_ORDER = {
     { id = "OneBank", label = "One Bank", icon = "Interface\\Icons\\INV_Box_02" },
     { id = "Auction", label = "Auction", icon = "Interface\\Icons\\INV_Misc_Coin_02" },
     { id = "Guide", label = "Guide", icon = "Interface\\Icons\\INV_Misc_Book_09" },
-    { id = "KillStreak", label = "Kill Streak", icon = "Interface\\Icons\\Ability_DualWield" },
     { id = "SpellUpgrade", label = "Spell Upgrade", icon = "Interface\\Icons\\INV_Misc_Book_09" },
 }
 
@@ -575,7 +575,6 @@ end
 local LEGACY = {
     { key = "threat", name = "XiusThreatMeterDB" },
     { key = "xprep", name = "XiusXPRepTrackerDB" },
-    { key = "graphics", name = "XiusMaxGraphicsDB" },
     { key = "marks", name = "XiusMarksBarDB" },
     { key = "killstreak", name = "XiusKillStreakDB" },
     { key = "itsdead", name = "XiusItsDeadDB" },

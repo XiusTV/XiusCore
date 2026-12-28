@@ -293,11 +293,11 @@ Lib:RegisterModule({
             end, function(value)
                 SetQoL("hideTalkingHead", value)
             end)
-            api:AddCheckbox("Hide objectives", function()
+            api:AddCheckbox("Hide Blizzard Quest Tracker", function()
                 return Flag("hideObjectives", false)
             end, function(value)
                 SetQoL("hideObjectives", value)
-            end, "Hides the All Objectives tracker on the right side of the screen. Uncheck to show it again.")
+            end, "Hides Blizzard's default quest/objective tracker frame on the right side of the screen. Uncheck to show it again.")
             api:AddCheckbox("Mute mount and train emotes", function()
                 return Flag("muteMountEmotes", false)
             end, function(value)
@@ -566,12 +566,12 @@ Lib:RegisterModule({
             return Flag("enabled", false)
         end, function(value)
             SetDruidMana("enabled", value)
-        end, "Mana bar under the player frame in cat, bear, or boomkin. In caster form, an energy bar shows energy refilling.")
+        end, "Mana bar under the player frame while in Cat or Bear form (hidden in caster and other mana forms).")
         api:AddCheckbox("Always show text", function()
             return Flag("alwaysShowText", false)
         end, function(value)
             SetDruidMana("alwaysShowText", value)
-        end, "Keep mana or energy text visible when Status Text is None; otherwise follows that setting (mouseover still shows it).")
+        end, "Keep mana text visible when Status Text is None; otherwise follows that setting (mouseover still shows it).")
 
         local showFsr = true
         if DM and DM.HasFiveSecondRule then

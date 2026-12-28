@@ -64,6 +64,12 @@ end
 
 local function QueueCoalesced(event, a, b, c, d, e)
     local delay = COALESCE[event]
+    if event == "UNIT_AURA" and _G.InCombatLockdown then
+        local ok, locked = pcall(_G.InCombatLockdown)
+        if ok and locked then
+            delay = 0.12
+        end
+    end
     if event == "UNIT_AURA" then
         if type(a) == "string" and a ~= "" then
             unitAuraUnits[a] = true
@@ -94,6 +100,11 @@ function XiusUI:RegisterEvent(event, handler)
         bucket = {}
         self._handlers[event] = bucket
         dispatcher:RegisterEvent(event)
+    end
+    for i = 1, #bucket do
+        if bucket[i] == handler then
+            return
+        end
     end
     bucket[#bucket + 1] = handler
 end
@@ -148,14 +159,13 @@ dispatcher:SetScript("OnEvent", function(_, event, ...)
 end)
 
 XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
+    -- Live folder name is XiusCore. Keep XiusUI as a compatibility alias.
     if name == "XiusUI" then
         XiusUI:Migrate()
         return
     end
     if name == "XiusCore" then
-        if not (XiusUI.SuiteEnabled and XiusUI:SuiteEnabled()) then
-            XiusUI:Migrate()
-        end
+        XiusUI:Migrate()
         if XiusCore and XiusCore.InstallTooltipAnchorGuard then
             pcall(XiusCore.InstallTooltipAnchorGuard, XiusCore)
         end

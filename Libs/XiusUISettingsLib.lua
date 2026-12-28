@@ -7,7 +7,7 @@ local addonName, ns = ...
     A newer VERSION replaces an older copy.
 ]]
 
-local VERSION = 27
+local VERSION = 35
 
 local pairs = pairs
 local type = type
@@ -470,13 +470,13 @@ function Lib:ApplyWindowTheme()
         local bg = frame._xiusWindowBg
         if classic then
             bg:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Background")
-            bg:SetVertexColor(0.95, 0.92, 0.88, 0.92)
+            bg:SetVertexColor(0.95, 0.92, 0.88, 0.96)
         elseif bg.SetGradient and CreateColor then
             bg:SetTexture("Interface\\Buttons\\WHITE8X8")
             bg:SetVertexColor(1, 1, 1, 1)
-            pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(0.05, 0.04, 0.04, 0.84), CreateColor(0.09, 0.08, 0.07, 0.76))
+            pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(0.05, 0.04, 0.04, 0.95), CreateColor(0.09, 0.08, 0.07, 0.92))
         else
-            ThemePaintTex(bg, 0.06, 0.06, 0.08, 0.82)
+            ThemePaintTex(bg, 0.06, 0.06, 0.08, 0.94)
         end
     end
 
@@ -706,19 +706,21 @@ Lib.catalog = {
         id = "Threat",
         menuTitle = "Threat Meter",
         title = "Threat Meter",
+        curseForgeName = "Xius Threat Meter",
         group = "HUD & Combat",
         order = 10,
-        description = "Shows who has the enemy's attention so you can see threat before you pull aggro.",
+        description = "Shows who has the enemy's attention so you can see threat before you pull aggro. Also hosts Avoid hazard alerts. Type /xthreat or /xavoid.",
         url = "https://www.curseforge.com/wow/addons/xius-threat-meter",
         addon = "XiusThreatMeter",
     },
     XPRep = {
         id = "XPRep",
-        menuTitle = "XP & Rep",
-        title = "XP & Rep",
+        menuTitle = "Tracker",
+        title = "Xius Tracker",
+        curseForgeName = "Xius Tracker",
         group = "HUD & Combat",
         order = 20,
-        description = "Tracks experience, rested XP, and reputation on a movable card.",
+        description = "Tracks experience, rested XP, reputation, farm GPH, session telemetry, and ten-tier kill streaks. Type /xxp or /xkill.",
         url = "https://www.curseforge.com/wow/addons/xius-xp-rep-tracker",
         addon = "XiusXPRepTracker",
     },
@@ -726,6 +728,7 @@ Lib.catalog = {
         id = "Marks",
         menuTitle = "Marks Bar",
         title = "Marks Bar",
+        curseForgeName = "Xius Marks Bar",
         group = "HUD & Combat",
         order = 30,
         description = "Puts raid target marks and world markers on a bar you can click or keybind.",
@@ -736,6 +739,7 @@ Lib.catalog = {
         id = "ItsDead",
         menuTitle = "It's Dead",
         title = "Xius It's Dead",
+        curseForgeName = "Xius It's Dead",
         group = "HUD & Combat",
         order = 35,
         description = "Predicts lethal DoTs and finishers, then marks the kill on target, focus, and nameplates.",
@@ -746,6 +750,7 @@ Lib.catalog = {
         id = "BuffTracker",
         menuTitle = "Buff Tracker",
         title = "Xius Buff Tracker",
+        curseForgeName = "Xius Buff Tracker",
         group = "HUD & Combat",
         order = 36,
         description = "Tracks missing raid, class, pet, weapon, and consumable buffs with click-to-buff icons.",
@@ -755,15 +760,27 @@ Lib.catalog = {
         id = "Frames",
         menuTitle = "Frames",
         title = "Xius Frames",
+        curseForgeName = "Xius Frames",
         group = "HUD & Combat",
         order = 37,
         description = "Lightweight party, raid, main tank, and pet unit frames with click-casting and HoT/debuff tracking.",
         addon = "XiusFrames",
     },
+    Nameplates = {
+        id = "Nameplates",
+        menuTitle = "Plates",
+        title = "Xius Plates",
+        curseForgeName = "Xius Plates",
+        group = "HUD & Combat",
+        order = 38,
+        description = "Lightweight Plater-style nameplates with threat colors, cast bars, and simple indicators. Type /xplates.",
+        addon = "XiusPlates",
+    },
     GearSet = {
         id = "GearSet",
         menuTitle = "Gear Set",
         title = "Xius Gear Set",
+        curseForgeName = "Xius Gear Set",
         group = "Utilities & System",
         order = 55,
         description = "Gear sets, slot flyouts, event swaps, and trinket queue with a Xius dark-gold UI.",
@@ -774,6 +791,7 @@ Lib.catalog = {
         id = "OneBank",
         menuTitle = "One Bank",
         title = "Xius One Bank",
+        curseForgeName = "Xius One Bank",
         group = "Utilities & System",
         order = 56,
         description = "Unified single-frame bank combining all bank slots and bags with live search, bag highlighting, sorting, and offline viewing. Type /xbank.",
@@ -783,15 +801,37 @@ Lib.catalog = {
         id = "Auction",
         menuTitle = "Auction",
         title = "Xius Auction",
+        curseForgeName = "Xius Auction",
         group = "Utilities & System",
         order = 57,
         description = "Live per-item auction prices, undercut posting, buy, and cancel tools. Type /xa.",
         addon = "XiusAuction",
     },
+    GuildProfessions = {
+        id = "GuildProfessions",
+        menuTitle = "Guild Professions",
+        title = "Xius Guild Professions",
+        curseForgeName = "Xius Guild Professions",
+        group = "Utilities & System",
+        order = 46,
+        description = "Track, search, and sync guild members' professions and craftable recipes. Type /xgprof.",
+        addon = "XiusGuildProfessions",
+    },
+    Loot = {
+        id = "Loot",
+        menuTitle = "Loot",
+        title = "Xius Loot",
+        curseForgeName = "Xius Loot",
+        group = "Utilities & System",
+        order = 58,
+        description = "Raid loot rolls, soft reserves, priority lists, trade timers, and roster tools. Type /xloot.",
+        addon = "XiusLoot",
+    },
     Guide = {
         id = "Guide",
         menuTitle = "Guide",
         title = "Xius Guide",
+        curseForgeName = "Xius Guide",
         group = "Utilities & System",
         order = 58,
         description = "Unified 3-mode leveling guide (Solo Fast, Group / Dungeon, Completionist) with shared GPS routing. Type /xguide.",
@@ -801,6 +841,7 @@ Lib.catalog = {
         id = "Debug",
         menuTitle = "Debug",
         title = "Xius Debug",
+        curseForgeName = "Xius Debug",
         group = "Utilities & System",
         order = 52,
         description = "Captures Lua errors and taint warnings in a dark-charcoal viewer. Type /xbug or /xius debug.",
@@ -831,24 +872,14 @@ Lib.catalog = {
         title = "Max Graphics",
         group = "Utilities & System",
         order = 50,
+        builtin = true,
         description = "Raises view distance, lighting, and detail with one-click graphics presets.",
-        url = "https://www.curseforge.com/wow/addons/xius-max-graphics",
-        addon = "XiusMaxGraphics",
-    },
-    KillStreak = {
-        id = "KillStreak",
-        menuTitle = "Kill Streak",
-        title = "Kill Streak",
-        group = "Utilities & System",
-        order = 60,
-        description = "Calls out kill streaks with a banner and sound as the chain climbs.",
-        url = "https://www.curseforge.com/wow/addons/xius-kill-streak/",
-        addon = "XiusKillStreak",
     },
     Tooltip = {
         id = "Tooltip",
         menuTitle = "Tooltip",
         title = "Xius Tooltip",
+        curseForgeName = "Xius Tooltip",
         group = "Utilities & System",
         order = 46,
         description = "Unit and item tooltips with Gear Rating, average iLvl, talents, guild ranks, classic dark styling, class/quality borders, and docked bars. Type /xtt.",
@@ -858,6 +889,7 @@ Lib.catalog = {
         id = "LFG",
         menuTitle = "LFG",
         title = "Xius LFG",
+        curseForgeName = "Xius LFG",
         group = "Utilities & System",
         order = 45,
         description = "Dual-pane Group Finder browse with filters, whispers, and distance sort. Type /xlfg.",
@@ -867,6 +899,7 @@ Lib.catalog = {
         id = "Maps",
         menuTitle = "Maps",
         title = "Xius Maps",
+        curseForgeName = "Xius Maps",
         group = "Utilities & System",
         order = 44,
         description = "Unified Azeroth world map, dungeon maps & routing, and flight master map. Type /xmaps.",
@@ -885,6 +918,7 @@ Lib.catalog = {
         id = "SpellUpgrade",
         menuTitle = "Spell Upgrade",
         title = "Spell Upgrade",
+        curseForgeName = "Xius Spell Upgrade",
         group = "Utilities & System",
         order = 70,
         description = "Reviews outdated action-bar ranks, keeps intentional down-ranks, and can warn you or your group.",
@@ -922,8 +956,8 @@ Lib.catalog = {
 
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Usage", "Profiles" } },
-    { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead", "BuffTracker", "Frames" } },
-    { title = "Utilities & System", ids = { "QoL", "Maps", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "GearSet", "OneBank", "Auction", "Guide", "KillStreak", "SpellUpgrade" } },
+    { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead", "BuffTracker", "Frames", "Nameplates" } },
+    { title = "Utilities & System", ids = { "QoL", "Maps", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "GearSet", "OneBank", "Auction", "Guide", "SpellUpgrade", "Loot", "GuildProfessions" } },
     { title = "Info", ids = { "About" } },
 }
 
@@ -932,6 +966,51 @@ function Lib:CatalogEntry(id)
         return nil
     end
     return self.catalog and self.catalog[id] or nil
+end
+
+local function CleanName(value)
+    if type(value) ~= "string" then
+        return nil
+    end
+    value = gsub(value, "^%s+", "")
+    value = gsub(value, "%s+$", "")
+    if value == "" then
+        return nil
+    end
+    return value
+end
+
+function Lib:FullAddonName(entry, spec, fallback)
+    local named = entry and (CleanName(entry.curseForgeName) or CleanName(entry.addonName))
+    if named then
+        return named
+    end
+    local title = entry and CleanName(entry.title)
+    if title and (find(title, "^Xius ") or title == "Xius") then
+        return title
+    end
+    local label = CleanName(fallback)
+        or (spec and (CleanName(spec.menuTitle) or CleanName(spec.title)))
+        or (entry and (CleanName(entry.menuTitle) or title))
+        or "Addon"
+    if find(label, "^Xius ") or label == "Xius" then
+        return label
+    end
+    return "Xius " .. label
+end
+
+function Lib:PlaceholderAccent()
+    -- Classic uses the gold window trim. Modern titles already use suite gold,
+    -- which stays readable against the muted placeholder body text.
+    if self:IsClassicTheme() then
+        return CLASSIC_BORDER[1], CLASSIC_BORDER[2], CLASSIC_BORDER[3]
+    end
+    return GOLD[1], GOLD[2], GOLD[3]
+end
+
+function Lib:AccentHex()
+    local r, g, b = self:PlaceholderAccent()
+    return format("|cff%02x%02x%02x", floor((r or 1) * 255 + 0.5), floor((g or 0.82) * 255 + 0.5), floor((b or 0) * 255 + 0.5))
 end
 
 function Lib:IsModuleActive(id)
@@ -1012,17 +1091,17 @@ end
 
 local TITLE_BY_ID = {
     Threat = "Threat Meter",
-    XPRep = "XP & Rep",
+    XPRep = "Tracker",
     Marks = "Marks Bar",
     ItsDead = "It's Dead",
     BuffTracker = "Buff Tracker",
     Frames = "Frames",
+    Nameplates = "Plates",
     GearSet = "Gear Set",
     Debug = "Debug",
     Usage = "Addon Usage",
     Graphics = "Max Graphics",
     QoL = "Quality of Life",
-    KillStreak = "Kill Streak",
     Tooltip = "Tooltip",
     LFG = "LFG",
     ClassQoL = "Class QoL",
@@ -1032,6 +1111,9 @@ local TITLE_BY_ID = {
     Maps = "Maps",
     Guide = "Guide",
     Auction = "Auction",
+    Avoid = "Threat Meter",
+    Loot = "Loot",
+    GuildProfessions = "Guild Professions",
     Quest = "Quality of Life",
     General = "General",
 }
@@ -1125,6 +1207,9 @@ function Lib:RegisterModule(spec)
     end
     if spec.id == "DruidMana" then
         spec.id = "ClassQoL"
+    end
+    if spec.id == "Avoid" then
+        spec.id = "Threat"
     end
     if spec.id == "FlightMap" or spec.id == "LayerSwap" then
         return nil
@@ -1345,33 +1430,7 @@ end
 
 function Lib:Open(page, subTab)
     DeferSettingsOpen("open:" .. tostring(page or "General") .. ":" .. tostring(subTab or ""), function()
-        if Lib:UsesCoreWindow() then
-            -- Avoid re-entering the OpenOptions defer wrapper mid-flush.
-            Lib.mode = "modules"
-            Lib:CreateWindow()
-            if Lib.frame then
-                local targetPage = page or Lib.page or "General"
-                Lib._openingPage = true
-                Lib.frame:Show()
-                Lib._openingPage = false
-                Lib:ShowPage(targetPage, subTab)
-            end
-            return
-        end
-        Lib.mode = "modules"
-        Lib:CreateWindow()
-        if not Lib.frame then
-            return
-        end
-        if XiusUI and XiusUI.ProfileMode then
-            Lib.profileMode = XiusUI:ProfileMode()
-            Lib:RefreshFooter()
-        end
-        local targetPage = page or Lib.page or "General"
-        Lib._openingPage = true
-        Lib.frame:Show()
-        Lib._openingPage = false
-        Lib:ShowPage(targetPage, subTab)
+        Lib:OpenStandalone(page, subTab)
     end)
 end
 
@@ -1397,13 +1456,16 @@ function Lib:Toggle(page, subTab)
     self:OpenModule(page, subTab)
 end
 
-function Lib:ResetModule(id)
+function Lib:DoResetModule(id)
     local spec = self.modules[id]
     if not spec then
         return
     end
     if type(spec.onResetDefaults) == "function" then
         pcall(spec.onResetDefaults)
+        if self.RefreshPage then
+            self:RefreshPage()
+        end
         return
     end
     local db = type(spec.getDB) == "function" and spec.getDB() or nil
@@ -1412,6 +1474,34 @@ function Lib:ResetModule(id)
             db[key] = CopyValue(value)
         end
     end
+    if self.RefreshPage then
+        self:RefreshPage()
+    end
+end
+
+function Lib:ResetModule(id)
+    local spec = self.modules and self.modules[id]
+    if not spec then
+        return
+    end
+    local confirm = spec.resetConfirm
+    if type(confirm) == "string" and confirm ~= "" and StaticPopupDialogs and StaticPopup_Show then
+        StaticPopupDialogs.XIUS_RESET_MODULE = StaticPopupDialogs.XIUS_RESET_MODULE or {
+            text = "%s",
+            button1 = YES or "Yes",
+            button2 = NO or "No",
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            preferredIndex = 3,
+        }
+        StaticPopupDialogs.XIUS_RESET_MODULE.OnAccept = function()
+            Lib:DoResetModule(id)
+        end
+        StaticPopup_Show("XIUS_RESET_MODULE", confirm)
+        return
+    end
+    self:DoResetModule(id)
 end
 
 local function FramesInCombat()
@@ -1684,6 +1774,21 @@ function Lib:ToggleFramesUnlocked()
 end
 
 function Lib:RefreshPage()
+    if SettingsLockdown() then
+        self._combatRefreshDirty = true
+        if not self._combatRefreshWatch then
+            local watch = CreateFrame("Frame")
+            self._combatRefreshWatch = watch
+            watch:RegisterEvent("PLAYER_REGEN_ENABLED")
+            watch:SetScript("OnEvent", function()
+                if Lib._combatRefreshDirty then
+                    Lib._combatRefreshDirty = nil
+                    Lib:RefreshPage()
+                end
+            end)
+        end
+        return
+    end
     local rows = self.rows
     if type(rows) ~= "table" then
         return
@@ -2068,6 +2173,17 @@ local function WidgetAPI(parent)
         return Track(row, height, shown)
     end
 
+    local function EvalDisabled(opts)
+        if type(opts) ~= "table" or opts.disabled == nil then
+            return false
+        end
+        if type(opts.disabled) == "function" then
+            local ok, res = pcall(opts.disabled)
+            return ok and res and true or false
+        end
+        return opts.disabled and true or false
+    end
+
     function api:AddCheckbox(label, get, set, tip, opts)
         local isHalf = not (type(opts) == "table" and opts.width == "full")
         local row = CreateFrame("Frame", nil, self.parent)
@@ -2125,8 +2241,17 @@ local function WidgetAPI(parent)
 
         function row:Refresh()
             box:SetChecked(get and get() and true or false)
+            local dis = EvalDisabled(opts)
+            row:SetAlpha(dis and 0.45 or 1)
+            if box.SetEnabled then
+                box:SetEnabled(not dis)
+            end
         end
         box:SetScript("OnClick", function(self)
+            if EvalDisabled(opts) then
+                row:Refresh()
+                return
+            end
             if set then
                 set(self:GetChecked() and true or false)
             end
@@ -2187,8 +2312,16 @@ local function WidgetAPI(parent)
         end
         function row:Refresh()
             caption:SetText(Caption(get and get() or nil))
+            local dis = EvalDisabled(opts)
+            row:SetAlpha(dis and 0.45 or 1)
+            if button.SetEnabled then
+                button:SetEnabled(not dis)
+            end
         end
         button:SetScript("OnClick", function()
+            if EvalDisabled(opts) then
+                return
+            end
             if (Lib.query or "") ~= "" and row.subTab then
                 Lib:ActivateSearchResultRow(row)
             end
@@ -2371,6 +2504,8 @@ local function WidgetAPI(parent)
 
         local slider
         local control
+        local backBtn
+        local forwardBtn
         local okMinimal = pcall(function()
             control = CreateFrame("Frame", nil, row, "MinimalSliderWithSteppersTemplate")
         end)
@@ -2387,6 +2522,7 @@ local function WidgetAPI(parent)
                 slider:SetWidth(barW)
                 slider:SetHeight(16)
                 if control.Back then
+                    backBtn = control.Back
                     control.Back:ClearAllPoints()
                     control.Back:SetSize(16, 16)
                     control.Back:SetPoint("RIGHT", slider, "LEFT", -4, 0)
@@ -2399,6 +2535,7 @@ local function WidgetAPI(parent)
                     end
                 end
                 if control.Forward then
+                    forwardBtn = control.Forward
                     control.Forward:ClearAllPoints()
                     control.Forward:SetSize(16, 16)
                     control.Forward:SetPoint("LEFT", slider, "RIGHT", 4, 0)
@@ -2443,11 +2580,13 @@ local function WidgetAPI(parent)
             if slider.High then slider.High:Hide() end
             if slider.Text then slider.Text:Hide() end
             local back = CreateFrame("Button", nil, row)
+            backBtn = back
             back:SetSize(16, 16)
             back:SetPoint("RIGHT", slider, "LEFT", -4, 0)
             back:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Up")
             back:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Down")
             local forward = CreateFrame("Button", nil, row)
+            forwardBtn = forward
             forward:SetSize(16, 16)
             forward:SetPoint("LEFT", slider, "RIGHT", 4, 0)
             forward:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up")
@@ -2540,6 +2679,26 @@ local function WidgetAPI(parent)
             slider:SetValue(value)
             slider.silent = false
             readout:SetText(Format(value))
+            local dis = EvalDisabled(opts)
+            row:SetAlpha(dis and 0.45 or 1)
+            if slider.SetEnabled then
+                pcall(slider.SetEnabled, slider, not dis)
+            end
+            if slider.EnableMouse then
+                slider:EnableMouse(not dis)
+            end
+            if backBtn and backBtn.SetEnabled then
+                pcall(backBtn.SetEnabled, backBtn, not dis)
+            end
+            if forwardBtn and forwardBtn.SetEnabled then
+                pcall(forwardBtn.SetEnabled, forwardBtn, not dis)
+            end
+            if readout.EnableMouse then
+                readout:EnableMouse(not dis)
+            end
+            if dis and readout:HasFocus() then
+                readout:ClearFocus()
+            end
         end
         row:Refresh()
         Tip(slider, label, tip)
@@ -2547,7 +2706,7 @@ local function WidgetAPI(parent)
         return Track(row, math.max(isHalf and 24 or 28, rowHeight), (label or "") .. " " .. (tip or ""))
     end
 
-    function api:AddButton(label, onClick)
+    function api:AddButton(label, onClick, opts)
         local row = CreateFrame("Frame", nil, self.parent)
         local button = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
         local height = label == "Prune / Reset Character Gold Data" and 24 or 22
@@ -2578,7 +2737,17 @@ local function WidgetAPI(parent)
                 button:HookScript("OnShow", PaintBtn)
             end
         end
+        function row:Refresh()
+            local dis = EvalDisabled(opts)
+            row:SetAlpha(dis and 0.45 or 1)
+            if button.SetEnabled then
+                button:SetEnabled(not dis)
+            end
+        end
         button:SetScript("OnClick", function(...)
+            if EvalDisabled(opts) then
+                return
+            end
             if onClick then
                 onClick(...)
             end
@@ -2586,6 +2755,7 @@ local function WidgetAPI(parent)
                 Lib:ActivateSearchResultRow(row)
             end
         end)
+        row:Refresh()
         return Track(row, 26, label)
     end
 
@@ -2600,7 +2770,17 @@ local function WidgetAPI(parent)
         local rowHeight = StyleCaption(row, label, tip, btnW, inlineDesc)
         RowDivider(row)
         AnchorRight(button, row, btnW, 22)
+        function row:Refresh()
+            local dis = EvalDisabled(opts)
+            row:SetAlpha(dis and 0.45 or 1)
+            if button.SetEnabled then
+                button:SetEnabled(not dis)
+            end
+        end
         button:SetScript("OnClick", function(...)
+            if EvalDisabled(opts) then
+                return
+            end
             if onClick then
                 onClick(...)
             end
@@ -2608,6 +2788,7 @@ local function WidgetAPI(parent)
                 Lib:ActivateSearchResultRow(row)
             end
         end)
+        row:Refresh()
         Tip(button, label, tip)
         Tip(row, label, tip)
         return Track(row, rowHeight, (label or "") .. " " .. (buttonText or "") .. " " .. (tip or ""))
@@ -2635,6 +2816,7 @@ local function WidgetAPI(parent)
         if gap < 0 then
             gap = 0
         end
+        local groupOpts = type(buttons) == "table" and buttons or nil
         local row = CreateFrame("Frame", nil, self.parent)
         RowDivider(row)
         local search = {}
@@ -2657,6 +2839,9 @@ local function WidgetAPI(parent)
             button:SetSize(width, height)
             button:SetText(text)
             button:SetScript("OnClick", function(...)
+                if EvalDisabled(groupOpts) then
+                    return
+                end
                 if click then
                     click(...)
                 end
@@ -2667,6 +2852,16 @@ local function WidgetAPI(parent)
             built[#built + 1] = button
             search[#search + 1] = text
         end
+        function row:Refresh()
+            local dis = EvalDisabled(groupOpts)
+            row:SetAlpha(dis and 0.45 or 1)
+            for i = 1, #built do
+                if built[i].SetEnabled then
+                    built[i]:SetEnabled(not dis)
+                end
+            end
+        end
+        row:Refresh()
         if rowAlign == "CENTER" then
             local total = 0
             for i = 1, #built do
@@ -2782,7 +2977,19 @@ local function WidgetAPI(parent)
             if not box:HasFocus() then
                 box:SetText(get and get() or "")
             end
+            local dis = EvalDisabled(opts)
+            row:SetAlpha(dis and 0.45 or 1)
+            if box.SetEnabled then
+                pcall(box.SetEnabled, box, not dis)
+            end
+            if box.EnableMouse then
+                box:EnableMouse(not dis)
+            end
+            if dis and box:HasFocus() then
+                box:ClearFocus()
+            end
         end
+        row:Refresh()
         Tip(box, label, tip)
         Tip(row, label, tip)
         return Track(row, rowHeight, (label or "") .. " " .. (tip or ""))
@@ -3081,15 +3288,17 @@ Lib.SEARCH_KEYWORDS = {
     ItsDead = "its dead it's dead lethal dot finisher execute nameplate",
     BuffTracker = "buff tracker reminders missing raid class self pet consumable weapon poison oil flask food click glow",
     Frames = "frames unit raid party tank pet click cast heal hot buff debuff dispel aggro range test preset",
-    XPRep = "xp rep experience rested reputation tracker",
+    Nameplates = "plates nameplates plater health cast threat execute quest elite stacking",
+    XPRep = "xp rep experience rested reputation gold gph farm kill streak banner sound pvp tracker",
     QoL = "quality of life qol loot vendor repair pvp afk quest chat summon minimap buttons collector tray",
-    Threat = "threat meter aggro tank warning",
+    Threat = "threat meter aggro tank warning avoid hazard alert ground effect aoe cleave fire void sound flash warning tier",
     Marks = "marks bar raid target world marker",
     Graphics = "max graphics view distance lighting preset fps",
     GearSet = "gear set equipment trinket queue flyout",
-    KillStreak = "kill streak banner sound pvp",
     Maps = "map world continent dungeon raid route flight portal clouds town",
     Debug = "debug lua error taint bug",
+    Loot = "loot roll softres reserve priority plus one trade timer raid leader master looter auto roll roster",
+    GuildProfessions = "guild professions recipes crafter sync search tradeskill roster",
     Tooltip = "tooltip gear rating ilvl talents guild rank border bars health power cursor",
     LFG = "lfg group finder browse whispers invite distance dungeon players groups listing",
     ClassQoL = "class qol druid mana bar form cat bear boomkin five second rule fsr shapeshift hunter mage paladin priest rogue shaman warlock warrior",
@@ -3548,12 +3757,17 @@ function Lib:BuildMissingCard(parent, entry)
     title:SetPoint("TOPLEFT", card, "TOPLEFT", 28, -28)
     title:SetPoint("RIGHT", card, "RIGHT", -24, 0)
     title:SetJustifyH("LEFT")
-    title:SetText(entry.title or entry.menuTitle or entry.id)
-    title:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+    local fullName = self:FullAddonName(entry, nil, entry.menuTitle or entry.title or entry.id)
+    local accentR, accentG, accentB = self:PlaceholderAccent()
+    title:SetText(fullName)
+    title:SetTextColor(accentR, accentG, accentB)
 
     local badge = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     badge:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
-    badge:SetText("Module Not Installed or Disabled")
+    badge:SetPoint("RIGHT", card, "RIGHT", -24, 0)
+    badge:SetJustifyH("LEFT")
+    badge:SetWordWrap(true)
+    badge:SetText(self:AccentHex() .. fullName .. "|r is not installed or has not added a settings page yet.")
     badge:SetTextColor(MUTED[1], MUTED[2], MUTED[3])
 
     local desc = card:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -4433,6 +4647,12 @@ function Lib:ShowPage(pageId, subTab)
     if pageId == "DruidMana" then
         pageId = "ClassQoL"
     end
+    if pageId == "Avoid" then
+        pageId = "Threat"
+        if not subTab then
+            subTab = "avoid"
+        end
+    end
     if not pageId or not (self:CatalogEntry(pageId) or self:IsModuleActive(pageId)) then
         pageId = "General"
     end
@@ -4576,9 +4796,23 @@ function Lib:ShowPage(pageId, subTab)
     elseif entry and entry.url then
         self.rows = {}
         self:BuildMissingCard(host, entry)
+        if self.pageTitle and self.pageTitle:IsShown() then
+            local fullName = self:FullAddonName(entry, spec, title)
+            local accentR, accentG, accentB = self:PlaceholderAccent()
+            self.pageTitle:SetText(fullName)
+            self.pageTitle:SetTextColor(accentR, accentG, accentB)
+        end
     else
-        api:AddSection(title ~= "" and title or self:GetTitle())
-        api:AddNote("This addon has not added a settings page yet.")
+        local fullName = self:FullAddonName(entry, spec, title ~= "" and title or self:GetTitle())
+        local accent = self:AccentHex()
+        if self.pageTitle and self.pageTitle:IsShown() then
+            local accentR, accentG, accentB = self:PlaceholderAccent()
+            self.pageTitle:SetText(fullName)
+            self.pageTitle:SetTextColor(accentR, accentG, accentB)
+        end
+        api:AddSection(fullName)
+        api:AddNote(accent .. fullName .. "|r is not installed or has not added a settings page yet.")
+        api:AddNote("Look for it soon on CurseForge under " .. accent .. fullName .. "|r.")
         self.rows = api.rows
     end
     self._building = false
@@ -4672,7 +4906,9 @@ function Lib:AnchorSidebar()
         return
     end
     sidebar:ClearAllPoints()
-    sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -76)
+    local top = -76
+    local lineY = -62
+    sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, top)
     sidebar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 12, 48)
     sidebar:SetWidth(176)
     if sidebar.SetClipsChildren then
@@ -4681,14 +4917,14 @@ function Lib:AnchorSidebar()
     local bg = self.sideBg
     if bg and bg.ClearAllPoints then
         bg:ClearAllPoints()
-        bg:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -76)
+        bg:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, top)
         bg:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", 188, 48)
     end
     local divider = self.sideDivider
     if divider and divider.ClearAllPoints then
         divider:ClearAllPoints()
         divider:SetWidth(1)
-        divider:SetPoint("TOPLEFT", frame, "TOPLEFT", DIVIDER_X, -62)
+        divider:SetPoint("TOPLEFT", frame, "TOPLEFT", DIVIDER_X, lineY)
         divider:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", DIVIDER_X, 48)
     end
 end
@@ -5200,7 +5436,7 @@ function Lib:CreateWindow()
                 edgeSize = 16,
                 insets = { left = 4, right = 4, top = 4, bottom = 4 },
             })
-            frame:SetBackdropColor(0.06, 0.06, 0.08, 0.84)
+            frame:SetBackdropColor(0.06, 0.06, 0.08, 0.94)
             frame:SetBackdropBorderColor(MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3], MODERN_WINDOW_BORDER[4])
         end
     end
@@ -5341,6 +5577,7 @@ function Lib:CreateWindow()
     headerLine:SetHeight(1)
     headerLine:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -62)
     headerLine:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -62)
+    frame._xiusHeaderLine = headerLine
 
     local bronze = MakePanel(frame, "ARTWORK", 2, 0.45, 0.36, 0.18, 0.65)
     bronze:SetWidth(1)
@@ -5411,6 +5648,33 @@ function Lib:CreateWindow()
     end
     self.unlockButton = unlock
     self:RefreshUnlockButton()
+
+    local defaultsBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    defaultsBtn:SetSize(90, 24)
+    defaultsBtn:SetPoint("LEFT", unlock, "RIGHT", 8, 0)
+    defaultsBtn:SetFrameLevel(frame:GetFrameLevel() + 8)
+    defaultsBtn:SetText("Defaults")
+    defaultsBtn:SetScript("OnClick", function()
+        if Lib.page then
+            Lib:ResetModule(Lib.page)
+        end
+    end)
+    defaultsBtn:SetScript("OnEnter", function(self)
+        if not GameTooltip then
+            return
+        end
+        local spec = Lib.page and Lib.modules and Lib.modules[Lib.page]
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText((spec and spec.resetLabel) or "Defaults", 1, 0.82, 0)
+        GameTooltip:AddLine((spec and spec.resetTip) or "Restore this page to its default settings.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    defaultsBtn:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    self.defaultsButton = defaultsBtn
 
     local sidebar = CreateFrame("Frame", nil, frame)
     sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -76)
@@ -5549,6 +5813,7 @@ function Lib:CreateWindow()
     self.charBtn = charBtn
 
     local grip = CreateFrame("Button", nil, frame)
+    frame._xiusResizeGrip = grip
     grip:SetSize(16, 16)
     grip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -4, 4)
     grip:SetFrameLevel(frame:GetFrameLevel() + 20)
@@ -5577,8 +5842,396 @@ function Lib:CreateWindow()
     end)
 
     self:RestoreWindow()
+    self:StripSettingsSuiteTabs()
     frame:Hide()
     self:ShowPage("General")
+end
+
+function Lib:StripSettingsSuiteTabs()
+    local frame = self.frame
+    if not frame then
+        return
+    end
+    local holder = frame._xiusSuiteTabs
+    if holder then
+        if holder.Hide then
+            holder:Hide()
+        end
+        if holder.SetParent then
+            holder:SetParent(nil)
+        end
+        frame._xiusSuiteTabs = nil
+    end
+    local header = frame._xiusMapLootTabs
+    if header then
+        if header.Hide then
+            header:Hide()
+        end
+        if header.SetParent then
+            header:SetParent(nil)
+        end
+        frame._xiusMapLootTabs = nil
+    end
+end
+
+function Lib:OpenStandalone(page, subTab)
+    self:CreateWindow()
+    self:StripSettingsSuiteTabs()
+    local frame = self.frame
+    if frame then
+        -- Keep the settings window independent of WorldMapFrame.
+        if frame.GetParent and frame:GetParent() ~= UIParent then
+            frame:SetParent(UIParent)
+            self:RestoreWindow()
+        end
+        if frame.SetMovable then
+            frame:SetMovable(true)
+        end
+        if frame.SetResizable then
+            frame:SetResizable(true)
+        end
+        if frame.XiusCoreClose then
+            frame.XiusCoreClose:SetAlpha(1)
+            frame.XiusCoreClose:EnableMouse(true)
+            frame.XiusCoreClose:Show()
+        end
+        if frame._xiusResizeGrip then
+            frame._xiusResizeGrip:Show()
+        end
+        PlaceWindowTitle(frame)
+        if self.unlockButton then
+            self.unlockButton:ClearAllPoints()
+            self.unlockButton:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -34)
+        end
+        if self.search then
+            self.search:ClearAllPoints()
+            self.search:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -34, -34)
+        end
+        if frame._xiusHeaderLine then
+            frame._xiusHeaderLine:ClearAllPoints()
+            frame._xiusHeaderLine:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -62)
+            frame._xiusHeaderLine:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -62)
+        end
+        if self.inset then
+            self.inset:ClearAllPoints()
+            self.inset:SetPoint("TOPLEFT", frame, "TOPLEFT", INSET_LEFT, INSET_TOP)
+            self.inset:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", INSET_RIGHT, INSET_BOTTOM)
+        end
+        self:AnchorSidebar()
+    end
+    if self:UsesCoreWindow() then
+        self.mode = "modules"
+        if frame then
+            local targetPage = page or self.page or "General"
+            self._openingPage = true
+            frame:Show()
+            self._openingPage = false
+            self:ShowPage(targetPage, subTab)
+        end
+        return
+    end
+    self.mode = "modules"
+    if not frame then
+        return
+    end
+    if XiusUI and XiusUI.ProfileMode then
+        self.profileMode = XiusUI:ProfileMode()
+        self:RefreshFooter()
+    end
+    local targetPage = page or self.page or "General"
+    self._openingPage = true
+    frame:Show()
+    self._openingPage = false
+    self:ShowPage(targetPage, subTab)
+end
+
+-- Xius Core settings stay in their own window. Map embedding is not used.
+
+---------------------------------------------------------------------------
+-- Shared Right-Side Vertical Icon Suite Tabs (Guild/Spellbook Style)
+---------------------------------------------------------------------------
+
+local SUITE_TABS = {
+    {
+        id = "map",
+        title = "Xius Maps",
+        tip = "Open World Map",
+        icon = "Interface\\Icons\\INV_Misc_Map_01",
+    },
+    {
+        id = "loot",
+        title = "Xius Dungeons",
+        tip = "Open dungeon maps and loot",
+        icon = "Interface\\Icons\\INV_Misc_Key_04",
+    },
+    {
+        id = "core",
+        title = "Xius Core",
+        tip = "Open Xius Core Options",
+        icon = "Interface\\Icons\\INV_Misc_Gear_01",
+    },
+}
+
+function Lib:AttachSuiteSideTabs(parentFrame, activeId, opts)
+    if type(parentFrame) ~= "table" or not parentFrame.CreateTexture then
+        return nil
+    end
+    -- Suite tabs belong on WorldMapFrame. Never hang them off the standalone Core window.
+    if parentFrame == self.frame then
+        self:StripSettingsSuiteTabs()
+        return nil
+    end
+    local parentName = parentFrame.GetName and parentFrame:GetName()
+    if parentName == "XiusUISettingsLibFrame" then
+        self:StripSettingsSuiteTabs()
+        return nil
+    end
+    opts = type(opts) == "table" and opts or {}
+    local holder = parentFrame._xiusSuiteTabs
+    if holder then
+        holder._opts = opts
+        holder._activeId = activeId
+        if holder.Refresh then
+            holder:Refresh()
+        end
+        return holder
+    end
+
+    local tabAtlasInfo = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("common-sidetab") or nil
+    local useNativeSideTab = tabAtlasInfo ~= nil
+    local tabW = useNativeSideTab and (tabAtlasInfo.width or 48) or 36
+    local tabH = useNativeSideTab and math.max(32, (tabAtlasInfo.height or 55) - 5) or 34
+    local tabStepGap = useNativeSideTab and 0 or 2
+
+    holder = CreateFrame("Frame", nil, parentFrame)
+    holder:SetSize(tabW, (#SUITE_TABS * tabH) + ((#SUITE_TABS - 1) * tabStepGap))
+    holder:SetPoint("TOPLEFT", parentFrame, "TOPRIGHT", opts.xOffset or -2, opts.yOffset or -58)
+    holder:SetFrameLevel((parentFrame:GetFrameLevel() or 1) + 15)
+    holder._opts = opts
+    holder._activeId = activeId
+    holder.buttons = {}
+
+    local function StyleTab(btn, isActive)
+        if btn._nativeTab then
+            if btn._selectedTex then
+                btn._selectedTex:SetShown(isActive)
+            end
+            if btn._bg then
+                if isActive then
+                    btn._bg:SetVertexColor(1, 1, 1, 1)
+                else
+                    btn._bg:SetVertexColor(0.80, 0.80, 0.84, 0.96)
+                end
+            end
+            if btn._icon then
+                if isActive then
+                    btn._icon:SetVertexColor(1, 1, 1, 1)
+                else
+                    btn._icon:SetVertexColor(0.90, 0.90, 0.92, 1)
+                end
+            end
+            return
+        end
+
+        local classic = Lib:IsClassicTheme()
+        if btn._bg then
+            if isActive then
+                ThemePaintTex(btn._bg, 0.14, 0.12, 0.08, 0.96)
+            else
+                ThemePaintTex(btn._bg, 0.06, 0.06, 0.08, 0.90)
+            end
+        end
+        local br, bg, bb, ba
+        if isActive then
+            br, bg, bb, ba = GOLD[1], GOLD[2], GOLD[3], 0.98
+        elseif classic then
+            br, bg, bb, ba = CLASSIC_BORDER[1], CLASSIC_BORDER[2], CLASSIC_BORDER[3], 0.80
+        else
+            br, bg, bb, ba = MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3], 0.90
+        end
+        if btn._edges then
+            for _, edge in pairs(btn._edges) do
+                ThemePaintTex(edge, br, bg, bb, ba)
+            end
+        end
+        if btn._activeMark then
+            btn._activeMark:SetShown(isActive)
+        end
+    end
+
+    local prevBtn = nil
+    for i = 1, #SUITE_TABS do
+        local def = SUITE_TABS[i]
+        local btn = CreateFrame("Button", nil, holder)
+        btn:SetSize(tabW, tabH)
+        if prevBtn then
+            btn:SetPoint("TOPLEFT", prevBtn, "BOTTOMLEFT", 0, -tabStepGap)
+        else
+            btn:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
+        end
+        btn:RegisterForClicks("LeftButtonUp")
+        btn._tabId = def.id
+        btn._nativeTab = useNativeSideTab
+
+        if useNativeSideTab then
+            local bg = btn:CreateTexture(nil, "BACKGROUND")
+            bg:SetPoint("CENTER", btn, "CENTER", 0, 0)
+            bg:SetAtlas("common-sidetab", true)
+            btn._bg = bg
+
+            local icon = btn:CreateTexture(nil, "ARTWORK")
+            icon:SetSize(50, 50)
+            icon:SetPoint("CENTER", btn, "CENTER", -4, 0)
+            icon:SetTexture(def.icon)
+            icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            btn._icon = icon
+
+            if btn.CreateMaskTexture and icon.AddMaskTexture then
+                local mask = btn:CreateMaskTexture()
+                mask:SetPoint("CENTER", btn, "CENTER", 0, 0)
+                mask:SetAtlas("common-sidetab-mask", true)
+                icon:AddMaskTexture(mask)
+                btn._mask = mask
+            end
+
+            local selectedTex = btn:CreateTexture(nil, "OVERLAY")
+            selectedTex:SetPoint("CENTER", btn, "CENTER", 0, 0)
+            selectedTex:SetAtlas("common-sidetab-selected", true)
+            selectedTex:Hide()
+            btn._selectedTex = selectedTex
+
+            local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetPoint("CENTER", btn, "CENTER", 0, 0)
+            hl:SetAtlas("common-sidetab-hover", true)
+            hl:SetBlendMode("ADD")
+            hl:SetAlpha(0.75)
+            btn._hl = hl
+        else
+            local bg = btn:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints()
+            btn._bg = bg
+
+            local edges = {}
+            local topE = btn:CreateTexture(nil, "BORDER")
+            topE:SetPoint("TOPLEFT") topE:SetPoint("TOPRIGHT") topE:SetHeight(1)
+            edges.top = topE
+            local botE = btn:CreateTexture(nil, "BORDER")
+            botE:SetPoint("BOTTOMLEFT") botE:SetPoint("BOTTOMRIGHT") botE:SetHeight(1)
+            edges.bottom = botE
+            local rightE = btn:CreateTexture(nil, "BORDER")
+            rightE:SetPoint("TOPRIGHT") rightE:SetPoint("BOTTOMRIGHT") rightE:SetWidth(1)
+            edges.right = rightE
+            local leftE = btn:CreateTexture(nil, "BORDER")
+            leftE:SetPoint("TOPLEFT") leftE:SetPoint("BOTTOMLEFT") leftE:SetWidth(1)
+            edges.left = leftE
+            btn._edges = edges
+
+            local mark = btn:CreateTexture(nil, "OVERLAY")
+            mark:SetWidth(3)
+            mark:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, -1)
+            mark:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 1)
+            ThemePaintTex(mark, GOLD[1], GOLD[2], GOLD[3], 1)
+            mark:Hide()
+            btn._activeMark = mark
+
+            local icon = btn:CreateTexture(nil, "ARTWORK")
+            icon:SetSize(28, 28)
+            icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
+            icon:SetTexture(def.icon)
+            icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            btn._icon = icon
+
+            local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints(icon)
+            hl:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+            hl:SetBlendMode("ADD")
+        end
+
+        btn:SetScript("OnEnter", function(self)
+            if self._nativeTab and self._icon then
+                self._icon:SetVertexColor(1, 1, 1, 1)
+            end
+            if not GameTooltip then
+                return
+            end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT", -4, -4)
+            GameTooltip:SetText(def.title, GOLD[1], GOLD[2], GOLD[3])
+            local tipText = def.tip
+            if def.id == "core" and holder._opts and holder._opts.corePage then
+                tipText = "Open Xius Core (" .. tostring(holder._opts.corePage) .. ")"
+            elseif def.id == "loot" and holder._opts and holder._opts.lootTip then
+                tipText = holder._opts.lootTip
+            end
+            GameTooltip:AddLine(tipText, 0.90, 0.90, 0.90)
+            GameTooltip:Show()
+        end)
+        btn:SetScript("OnLeave", function(self)
+            if self._nativeTab and self._icon and self._tabId ~= holder._activeId then
+                self._icon:SetVertexColor(0.90, 0.90, 0.92, 1)
+            end
+            if GameTooltip then
+                GameTooltip:Hide()
+            end
+        end)
+        btn:SetScript("OnClick", function()
+            local o = holder._opts or {}
+            if def.id == "map" then
+                if type(o.onMap) == "function" then
+                    pcall(o.onMap)
+                elseif WorldMapFrame then
+                    if not WorldMapFrame:IsShown() then
+                        if type(_G.ToggleWorldMap) == "function" then
+                            pcall(_G.ToggleWorldMap)
+                        else
+                            WorldMapFrame:Show()
+                        end
+                    end
+                end
+            elseif def.id == "loot" then
+                if type(o.onLoot) == "function" then
+                    pcall(o.onLoot)
+                else
+                    if WorldMapFrame and not WorldMapFrame:IsShown() then
+                        if type(_G.ToggleWorldMap) == "function" then
+                            pcall(_G.ToggleWorldMap)
+                        elseif WorldMapFrame.Show then
+                            pcall(WorldMapFrame.Show, WorldMapFrame)
+                        end
+                    end
+                    local mapFrame = WorldMapFrame
+                    local openDungeons = mapFrame and mapFrame["_xiusShowDungeons"]
+                    if type(openDungeons) == "function" then
+                        pcall(openDungeons)
+                    end
+                end
+            elseif def.id == "core" then
+                if type(o.onCore) == "function" then
+                    pcall(o.onCore)
+                else
+                    Lib:Open(o.corePage or "General")
+                end
+            end
+        end)
+
+        holder.buttons[i] = btn
+        prevBtn = btn
+    end
+
+    function holder:Refresh()
+        for i = 1, #self.buttons do
+            local b = self.buttons[i]
+            StyleTab(b, b._tabId == self._activeId)
+        end
+    end
+
+    holder:Refresh()
+    parentFrame._xiusSuiteTabs = holder
+    self:RegisterThemeCallback("SuiteSideTabs_" .. tostring(parentFrame:GetName() or activeId), function()
+        if holder and holder.Refresh then
+            holder:Refresh()
+        end
+    end)
+    return holder
 end
 
 if not Lib._loadedNote then

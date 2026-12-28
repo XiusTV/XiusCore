@@ -3882,10 +3882,13 @@ State.qolEventFrame:SetScript("OnEvent", function(_, event, first, second, third
     if event == "ADDON_LOADED" and loadedName == "XiusCore" then
         H.DB()
         H.InstallHooks()
-        local addFilter = (ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter) or ChatFrame_AddMessageEventFilter
-        if addFilter then
-            addFilter("CHAT_MSG_MONSTER_EMOTE", H.FilterEmote)
-            addFilter("CHAT_MSG_EMOTE", H.FilterEmote)
+        if not State.emoteFilters then
+            State.emoteFilters = true
+            local addFilter = (ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter) or ChatFrame_AddMessageEventFilter
+            if addFilter then
+                addFilter("CHAT_MSG_MONSTER_EMOTE", H.FilterEmote)
+                addFilter("CHAT_MSG_EMOTE", H.FilterEmote)
+            end
         end
         QOL:Apply()
     elseif event == "PLAYER_LOGIN" then
@@ -4110,8 +4113,63 @@ function H.MerchantIsOpen()
     return H.FrameShown(MerchantFrame)
 end
 
+local function LootSettingsDB()
+    local loot = _G.XiusLoot
+    if type(loot) == "table" and type(loot.IsPerCharacterProfile) == "function" then
+        local ok, perChar = pcall(loot.IsPerCharacterProfile, loot)
+        if ok and perChar and type(_G.XiusLootCharDB) == "table" then
+            return _G.XiusLootCharDB
+        end
+    end
+    local core = XiusUI
+    if core and type(core.ProfileMode) == "function" then
+        local ok, mode = pcall(core.ProfileMode, core)
+        if ok and mode == "character" and type(_G.XiusLootCharDB) == "table" then
+            return _G.XiusLootCharDB
+        end
+    end
+    return _G.XiusLootDB
+end
+
+local function ShouldYieldToMasterLooter()
+    local ldb = LootSettingsDB()
+    local mods = type(ldb) == "table" and ldb.modules
+    if type(mods) ~= "table" or not mods.autoLoot then
+        return false
+    end
+    local method, mlParty, mlRaid
+    if C_PartyInfo and C_PartyInfo.GetLootMethod then
+        local ok, m, p, r = pcall(C_PartyInfo.GetLootMethod)
+        if ok then method, mlParty, mlRaid = m, p, r end
+    elseif _G.GetLootMethod then
+        local ok, m, p, r = pcall(_G.GetLootMethod)
+        if ok then method, mlParty, mlRaid = m, p, r end
+    end
+    if H.Hidden(method) then
+        return false
+    end
+    local isMaster = (method == "master") or (method == 2)
+    if not isMaster then
+        return false
+    end
+    if not H.Hidden(mlParty) and mlParty == 0 then
+        return true
+    end
+    if not H.Hidden(mlRaid) and type(mlRaid) == "number" and mlRaid > 0 and UnitIsUnit then
+        local ok, isMe = pcall(UnitIsUnit, "raid" .. mlRaid, "player")
+        if ok and not H.Hidden(isMe) and isMe then
+            return true
+        end
+    end
+    return false
+end
+
 function H.ShouldAutoLoot()
     if not H.OptionOn("fasterLoot") then
+        return false
+    end
+    -- Yield to XiusLoot Master Looter rules so LootSlot() never races GiveMasterLoot().
+    if ShouldYieldToMasterLooter() then
         return false
     end
     -- Holding Shift (or the configured AUTOLOOTTOGGLE key) keeps the loot window open.

@@ -20,14 +20,11 @@ local SIZE = 30
 local TOP_GAP = 4
 local HALF = math.floor(SIZE / 2)
 local ATLAS = "common-icon-forwardarrow"
-local WATCH_LIMIT = 20
-local WATCH_STEP = 0.25
 local REFRESH_WAIT = 0.05
 
 local btn
 local mapHooked = false
 local logHooked = false
-local watching = false
 local refreshQueued = false
 local combatQueued = false
 local atlasReady = nil
@@ -107,26 +104,7 @@ local function QoLDB()
     return XiusCoreDB.qol
 end
 
-local function MapsOwnsCollapse()
-    if C_AddOns and C_AddOns.IsAddOnLoaded then
-        local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusMaps")
-        if ok and loaded then
-            return true
-        end
-    end
-    if IsAddOnLoaded then
-        local ok, loaded = pcall(IsAddOnLoaded, "XiusMaps")
-        if ok and loaded then
-            return true
-        end
-    end
-    return false
-end
-
 local function ArrowEnabled()
-    if MapsOwnsCollapse() then
-        return false
-    end
     local db = QoLDB()
     if not db or db.questLogCollapse == nil then
         return true
@@ -337,7 +315,7 @@ local function Supported(map)
 end
 
 local function HideStockWanted()
-    return ArrowEnabled() or MapsOwnsCollapse()
+    return ArrowEnabled()
 end
 
 local function HideStock(frame)
@@ -457,18 +435,24 @@ function ns.QuestLogCollapse.IsInstanceMapActive(map)
     if _G.XiusMapsDungeonEmbedded and FrameShown(_G.XiusMapsDungeonEmbedded) then
         return true
     end
+    if _G.XiusMapsDungeonHub and FrameShown(_G.XiusMapsDungeonHub) then
+        return true
+    end
     if map and map.GetMapID and C_Map and C_Map.GetMapInfo then
         local ok, rawID = pcall(map.GetMapID, map)
         local id = ok and SafeNumber(rawID, nil) or nil
         if id then
-            local info = C_Map.GetMapInfo(id)
-            if info and Enum and Enum.UIMapType then
+            local okInfo, info = pcall(C_Map.GetMapInfo, id)
+            if okInfo and info and not IsSecret(info) and Enum and Enum.UIMapType then
                 local mt = info.mapType
-                if mt == Enum.UIMapType.Dungeon or mt == Enum.UIMapType.Micro then
+                if not IsSecret(mt) and (mt == Enum.UIMapType.Dungeon or mt == Enum.UIMapType.Micro) then
                     return true
                 end
-                if mt == Enum.UIMapType.Orphan and C_Map.GetMapGroupID and C_Map.GetMapGroupID(id) ~= nil then
-                    return true
+                if not IsSecret(mt) and mt == Enum.UIMapType.Orphan and C_Map.GetMapGroupID then
+                    local okGroup, groupID = pcall(C_Map.GetMapGroupID, id)
+                    if okGroup and not IsSecret(groupID) and groupID ~= nil then
+                        return true
+                    end
                 end
             end
         end
@@ -486,6 +470,15 @@ Place = function(button, map)
         return
     end
     if not ArrowEnabled() then
+        button:Hide()
+        button.pending = nil
+        button.placedOpen = nil
+        button.placedWidth = nil
+        return
+    end
+    -- Xius Maps places its own collapse arrow on the map edge.
+    local mapsToggle = _G.XiusMapsWorldQuestToggle
+    if mapsToggle and mapsToggle.IsShown then
         button:Hide()
         button.pending = nil
         button.placedOpen = nil
@@ -766,23 +759,38 @@ HookLog = function(log)
     log:HookScript("OnHide", RefreshSoon)
 end
 
+local function OnWorldMapShown(map)
+    if not map then
+        return
+    end
+    if not InCombat() then
+        RestoreSavedCollapseState(map)
+        if btn then
+            Place(btn, map)
+        end
+    else
+        combatQueued = true
+    end
+    RefreshSoon()
+end
+
 local function HookMap(map)
     if mapHooked then
         return
     end
     mapHooked = true
-    map:HookScript("OnShow", function(self)
-        if not InCombat() then
-            RestoreSavedCollapseState(self)
-            if btn then
-                Place(btn, self)
-            end
+    -- Drive open/resize from events so WorldMapFrame is not HookScript-tainted.
+    local mapEvents = CreateFrame("Frame")
+    pcall(mapEvents.RegisterEvent, mapEvents, "WORLD_MAP_OPEN")
+    pcall(mapEvents.RegisterEvent, mapEvents, "WORLD_MAP_UPDATE")
+    pcall(mapEvents.RegisterEvent, mapEvents, "DISPLAY_SIZE_CHANGED")
+    mapEvents:SetScript("OnEvent", function(_, event)
+        if event == "WORLD_MAP_OPEN" then
+            OnWorldMapShown(MapFrame())
         else
-            combatQueued = true
+            RefreshSoon()
         end
-        RefreshSoon()
     end)
-    map:HookScript("OnSizeChanged", RefreshSoon)
 
     local names = {
         "HandleUserActionToggleSidePanel",
@@ -809,6 +817,11 @@ local function HookMap(map)
             RefreshSoon()
         end
     end
+    if XiusUI then
+        XiusUI.RefreshQuestCollapser = ns.RefreshQuestCollapser
+    end
+    -- Compatibility alias for older Maps builds. Live Maps calls XiusCore.RefreshQuestCollapser.
+    _G.XiusCore_RefreshQuestCollapser = ns.RefreshQuestCollapser
     if XiusUI and XiusUI.modules and XiusUI.modules.Quest then
         XiusUI.modules.Quest.RefreshCollapser = ns.RefreshQuestCollapser
     end
@@ -845,11 +858,7 @@ TrySetup = function()
             btn.placedOpen = nil
             btn.placedWidth = nil
         end
-        if MapsOwnsCollapse() then
-            HideStockToggles(map)
-        else
-            RestoreStockToggles()
-        end
+        RestoreStockToggles()
         return
     end
     HookMap(map)
@@ -865,50 +874,6 @@ TrySetup = function()
     end
     HookLog(LogFrame(map))
     Place(btn, map)
-end
-
-local watcher
-
-local function StopWatcher(frame)
-    watching = false
-    frame:SetScript("OnUpdate", nil)
-    frame:Hide()
-end
-
-local function StartWatcher()
-    if watching or btn then
-        return
-    end
-    watching = true
-    if not watcher then
-        watcher = CreateFrame("Frame")
-    end
-    local elapsed = 0
-    local acc = WATCH_STEP
-    watcher:Show()
-    watcher:SetScript("OnUpdate", function(self, dt)
-        if btn or not ArrowEnabled() then
-            StopWatcher(self)
-            return
-        end
-        local step = dt or 0
-        elapsed = elapsed + step
-        acc = acc + step
-        if not WorldMapFrame then
-            if elapsed > WATCH_LIMIT then
-                StopWatcher(self)
-            end
-            return
-        end
-        if acc < WATCH_STEP then
-            return
-        end
-        acc = 0
-        TrySetup()
-        if btn or elapsed > WATCH_LIMIT then
-            StopWatcher(self)
-        end
-    end)
 end
 
 local function BindSlash()
@@ -941,6 +906,7 @@ local function BindSlash()
         end
     end
     if bound > 0 then
+        -- /qlc and /xqc open the Core options page. They do not toggle the quest log.
         SlashCmdList.XIUSQOL_QLC = function()
             OpenOptions()
         end
@@ -957,6 +923,10 @@ XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
 end)
 
 XiusUI:RegisterEvent("PLAYER_REGEN_ENABLED", function()
+    local map = MapFrame()
+    if map and FrameShown(map) then
+        RestoreSavedCollapseState(map)
+    end
     if combatQueued or not btn or (btn and btn.pending) then
         TrySetup()
     end
@@ -979,9 +949,8 @@ end)
 
 XiusUI:RegisterEvent("PLAYER_LOGIN", function()
     BindSlash()
-    TrySetup()
     if not btn and ArrowEnabled() then
-        StartWatcher()
+        TrySetup()
     end
 end)
 

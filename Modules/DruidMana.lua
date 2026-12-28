@@ -2,9 +2,9 @@ local addonName, ns = ...
 
 --[[
     Druid Mana Bar (XiusCore built-in)
-    Shows a mana bar under the player frame while a Druid is in a non-mana
-    form (cat / bear / boomkin). In caster form, shows an energy bar so the
-    Forever energy refill is visible. Optional always-on text and a
+    Shows a secondary mana bar under the player frame while a Druid is in a
+    non-mana shapeshift form (Cat / Bear / Dire Bear). Hidden in caster form
+    and any form whose primary power is Mana. Optional always-on text and a
     five-second-rule sweep marker.
 ]]
 
@@ -24,10 +24,12 @@ local UnitClass = UnitClass
 local UnitPower = UnitPower
 local UnitPowerMax = UnitPowerMax
 local UnitPowerType = UnitPowerType
+local GetShapeshiftForm = GetShapeshiftForm
 local GetCVar = GetCVar
 local hooksecurefunc = hooksecurefunc
 
 local powerTypeMana = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
+local powerTypeRage = (Enum and Enum.PowerType and Enum.PowerType.Rage) or 1
 local powerTypeEnergy = (Enum and Enum.PowerType and Enum.PowerType.Energy) or 3
 local DRUID_CLASS_ID = 11
 local FIVE_SECOND_RULE = 5
@@ -206,14 +208,6 @@ local function UpdateBarText(rawValue, rawMax, powerType)
     end
 end
 
-local function GetEnergyColor()
-    local c = _G.PowerBarColor and (_G.PowerBarColor["ENERGY"] or _G.PowerBarColor[powerTypeEnergy])
-    if type(c) == "table" and c.r and c.g and c.b then
-        return c.r, c.g, c.b
-    end
-    return 1.0, 1.0, 0.0
-end
-
 local function GetManaColor()
     local c = _G.PowerBarColor and (_G.PowerBarColor["MANA"] or _G.PowerBarColor[powerTypeMana])
     if type(c) == "table" and c.r and c.g and c.b then
@@ -222,16 +216,9 @@ local function GetManaColor()
     return 0.0, 0.45, 1.0
 end
 
-local function PaintSecondaryBar(mode)
+local function PaintSecondaryBar()
     local manaBar = State.container and State.container.ManaBar
     if not manaBar then
-        return
-    end
-    if mode == "energy" then
-        -- Never tint the pre-colored blue mana atlas with yellow (blue * yellow = green).
-        manaBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-        local r, g, b = GetEnergyColor()
-        manaBar:SetStatusBarColor(r, g, b, 1)
         return
     end
     if State.usedManaAtlas then
@@ -246,13 +233,15 @@ local function PaintSecondaryBar(mode)
     manaBar:SetStatusBarColor(r, g, b, 1)
 end
 
-local function HasEnergyPool()
-    local maxEnergy = SafeNumber(UnitPowerMax("player", powerTypeEnergy))
-    if maxEnergy ~= nil then
-        return maxEnergy > 0
+local function IsNonManaForm(powerType)
+    if powerType == powerTypeMana then
+        return false
     end
-    -- Secret max values still mean the energy pool exists; paint it with pcall.
-    return true
+    if powerType == powerTypeEnergy or powerType == powerTypeRage then
+        return true
+    end
+    local form = GetShapeshiftForm and GetShapeshiftForm() or 0
+    return form > 0
 end
 
 local function UpdateManaBar()
@@ -268,27 +257,17 @@ local function UpdateManaBar()
 
     local powerType = UnitPowerType("player")
     local blizzard = State.blizzardManaBar
-    local showMana = powerType ~= powerTypeMana and not (blizzard and blizzard:IsVisible())
-    local showEnergy = powerType == powerTypeMana and HasEnergyPool()
+    local showMana = IsNonManaForm(powerType) and not (blizzard and blizzard:IsVisible())
     local manaBar = container.ManaBar
 
     if showMana then
         State.barMode = "mana"
-        PaintSecondaryBar("mana")
+        PaintSecondaryBar()
         local mana = UnitPower("player", powerTypeMana)
         local maxMana = UnitPowerMax("player", powerTypeMana)
         pcall(manaBar.SetMinMaxValues, manaBar, 0, maxMana or 0)
         pcall(manaBar.SetValue, manaBar, mana or 0)
         UpdateBarText(mana, maxMana, powerTypeMana)
-        container:Show()
-    elseif showEnergy then
-        State.barMode = "energy"
-        PaintSecondaryBar("energy")
-        local energy = UnitPower("player", powerTypeEnergy)
-        local maxEnergy = UnitPowerMax("player", powerTypeEnergy)
-        pcall(manaBar.SetMinMaxValues, manaBar, 0, maxEnergy or 0)
-        pcall(manaBar.SetValue, manaBar, energy or 0)
-        UpdateBarText(energy, maxEnergy, powerTypeEnergy)
         container:Show()
     else
         State.barMode = nil
@@ -665,11 +644,14 @@ end
 
 local function OnPowerEvent(_, event, _, powerType)
     if event == "UNIT_POWER_UPDATE" or event == "UNIT_POWER_FREQUENT" or event == "UNIT_MAXPOWER" then
-        if powerType ~= "MANA" and powerType ~= "ENERGY" then
+        if powerType ~= "MANA" then
             return
         end
     end
     UpdateManaBar()
+    if (event == "UPDATE_SHAPESHIFT_FORM" or event == "UNIT_DISPLAYPOWER" or event == "PLAYER_ENTERING_WORLD") and GetFrameArt() then
+        SyncFrameArt()
+    end
 end
 
 local function RegisterDruidEvents()

@@ -2,7 +2,7 @@
 ## Title: |cffFFD100Xius|r Core
 ## Notes: Central settings hub, global frame mover, profiles, and Quality of Life toolkit for the Xius addon suite. Type /xius
 ## Author: Xius
-## Version: 1.5.6
+## Version: 1.5.9
 ## Category: User Interface
 ## Group: XiusCore
 ## IconTexture: Interface\Icons\INV_Misc_Gear_01
@@ -32,5 +32,9 @@ Modules/ChatHistory.lua
 Modules/AccountGold.lua
 Modules/DruidMana.lua
 Modules/AddonUsage.lua
+Modules/MaxGraphicsData.lua
+Modules/MaxGraphics.lua
+Modules/MaxGraphicsSparkles.lua
+Modules/MaxGraphicsUI.lua
 Core/Minimap.lua
 Config/Builtin.lua

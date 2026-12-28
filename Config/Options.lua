@@ -36,7 +36,7 @@ function UI:ApplyLibraryPolicy()
     end
 end
 
-local PROFILE_KEYS = { "general", "quest", "qol", "druidMana", "threat", "xprep", "graphics", "marks", "killstreak", "itsdead", "tooltip", "onebank", "lfg", "debug", "gearset", "maps", "spellupgrade" }
+local PROFILE_KEYS = { "general", "quest", "qol", "druidMana", "threat", "xprep", "graphics", "marks", "itsdead", "tooltip", "onebank", "lfg", "debug", "gearset", "maps", "spellupgrade" }
 local CORE_PROFILE_KEYS = { general = true, qol = true, druidMana = true }
 
 local function CopyValue(value, seen)
@@ -60,6 +60,9 @@ end
 local function LiveSettings(key)
     if CORE_PROFILE_KEYS[key] and type(XiusCoreDB) == "table" and type(XiusCoreDB[key]) == "table" then
         return XiusCoreDB[key]
+    end
+    if key == "threat" and type(_G.XiusThreatMeterDB) == "table" then
+        return _G.XiusThreatMeterDB
     end
     if type(XiusUIDB) == "table" then
         return XiusUIDB[key]
@@ -94,6 +97,17 @@ local function WriteTable(owner, key, src)
     end
 end
 
+local function RemergeQoLDefaults()
+    local state = ns and ns.QoLState
+    if type(state) == "table" then
+        state.qolReady = false
+    end
+    local helpers = ns and ns.QoLHelpers
+    if helpers and type(helpers.DB) == "function" then
+        pcall(helpers.DB)
+    end
+end
+
 local function ApplySnapshot(shot)
     if type(shot) ~= "table" or type(XiusUIDB) ~= "table" then
         return
@@ -109,8 +123,12 @@ local function ApplySnapshot(shot)
                 end
                 WriteTable(XiusCoreDB, key, src)
             end
+            if key == "threat" then
+                WriteTable(_G, "XiusThreatMeterDB", src)
+            end
         end
     end
+    RemergeQoLDefaults()
 end
 
 function XiusUI:ApplyProfileModules()
@@ -196,17 +214,13 @@ function XiusUI:ApplyProfileModules()
     if gold and gold.SyncEvents then
         pcall(gold.SyncEvents, gold)
     end
-    local quest = modules.Quest
-    if quest and quest.SetEnabled and XiusUIDB and XiusUIDB.quest then
-        pcall(quest.SetEnabled, quest, XiusUIDB.quest.enabled ~= false)
+    local qolQuest = modules.QoL
+    if qolQuest and qolQuest.ApplyQuestLog then
+        pcall(qolQuest.ApplyQuestLog, qolQuest)
     end
     local spell = modules.SpellUpgrade or modules.SpellRanks
     if spell and spell.ApplySettings then
         pcall(spell.ApplySettings, spell)
-    end
-    local streak = modules.KillStreak
-    if streak and streak.ApplySettings then
-        pcall(streak.ApplySettings, streak)
     end
 end
 
@@ -419,6 +433,7 @@ function XiusUI:SetProfileMode(mode)
 end
 
 XiusUI:RegisterEvent("ADDON_LOADED", function(_, name)
+    -- Live folder name is XiusCore. Keep XiusUI as a compatibility alias.
     if name == "XiusUI" or name == "XiusCore" then
         XiusUI:EnsureProfiles()
     end
@@ -521,6 +536,9 @@ local SLASH_PAGES = {
     xp = "XPRep",
     rep = "XPRep",
     xprep = "XPRep",
+    tracker = "XPRep",
+    gold = "XPRep",
+    gph = "XPRep",
     marks = "Marks",
     mark = "Marks",
     itsdead = "ItsDead",
@@ -551,9 +569,9 @@ local SLASH_PAGES = {
     life = "QoL",
     graphics = "Graphics",
     gfx = "Graphics",
-    streak = "KillStreak",
-    kill = "KillStreak",
-    killstreak = "KillStreak",
+    streak = "XPRep",
+    kill = "XPRep",
+    killstreak = "XPRep",
     spell = "SpellUpgrade",
     spells = "SpellUpgrade",
     ranks = "SpellUpgrade",
@@ -580,7 +598,7 @@ local SLASH_PAGES = {
     xgear = "GearSet",
     xbug = "Debug",
     xgfx = "Graphics",
-    xkill = "KillStreak",
+    xkill = "XPRep",
     xspell = "SpellUpgrade",
     xmaps = "Maps",
     xtt = "Tooltip",

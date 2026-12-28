@@ -50,6 +50,7 @@ local math_huge = math.huge
 local sort = table.sort
 local concat = table.concat
 local remove = table.remove
+local unpack = unpack
 
 XiusUI = XiusUI or {}
 XiusCore = XiusUI
@@ -167,6 +168,53 @@ function S.Register(frame, events)
     for i = 1, #events do
         pcall(frame.RegisterEvent, frame, events[i])
     end
+end
+
+-- Shared lightweight convenience wrappers so child addons never duplicate secret guards or chat-send probes.
+function XiusCore:Hidden(value)
+    return S.Hidden(value)
+end
+
+function XiusCore:SafeString(value, fallback)
+    local s = S.Str(value)
+    if s ~= nil then
+        return s
+    end
+    return fallback
+end
+
+function XiusCore:SafeNumber(value, fallback)
+    local n = S.Num(value)
+    if n ~= nil then
+        return n
+    end
+    return fallback
+end
+
+function XiusCore:SafeBool(value)
+    if S.Hidden(value) then
+        return false
+    end
+    return value and true or false
+end
+
+function XiusCore:SendChat(msg, channel, target)
+    local text = S.Str(msg)
+    if not text then
+        return false
+    end
+    local ch = S.Str(channel) or "SAY"
+    if C_ChatInfo and C_ChatInfo.SendChatMessage then
+        local ok = pcall(C_ChatInfo.SendChatMessage, text, ch, nil, target)
+        if ok then
+            return true
+        end
+    end
+    local legacy = _G.SendChatMessage
+    if type(legacy) == "function" then
+        return pcall(legacy, text, ch, nil, target) and true or false
+    end
+    return false
 end
 
 function S.Gap(current, cap)
@@ -1192,6 +1240,10 @@ function S.InvSchedule(state)
     if state.pending then
         return
     end
+    if S.CombatLockdown and S.CombatLockdown() then
+        state.combatDirty = true
+        return
+    end
     state.pending = true
     S.After(0.15, function()
         state.pending = false
@@ -1200,6 +1252,13 @@ function S.InvSchedule(state)
 end
 
 function S.InvOnEvent(state, event, unit)
+    if event == "PLAYER_REGEN_ENABLED" then
+        if state.combatDirty then
+            state.combatDirty = nil
+            S.InvSchedule(state)
+        end
+        return
+    end
     if event == "UNIT_INVENTORY_CHANGED" then
         local u = S.Str(unit)
         if u and u ~= "player" then
@@ -1235,6 +1294,7 @@ function S.MakeInventory()
         "BANKFRAME_OPENED",
         "BANKFRAME_CLOSED",
         "PLAYER_ENTERING_WORLD",
+        "PLAYER_REGEN_ENABLED",
     })
     if state.frame.RegisterUnitEvent then
         pcall(state.frame.RegisterUnitEvent, state.frame, "UNIT_INVENTORY_CHANGED", "player")
@@ -3686,20 +3746,66 @@ function S.FillAuraUnits(state)
     return units
 end
 
+local AURA_UNIT_BATCH = 8
+
+local function UnbindAuraFrames(state)
+    if state.frame then
+        pcall(state.frame.UnregisterEvent, state.frame, "UNIT_AURA")
+    end
+    local extra = state.auraBindFrames
+    if type(extra) == "table" then
+        for i = 1, #extra do
+            pcall(extra[i].UnregisterEvent, extra[i], "UNIT_AURA")
+        end
+    end
+end
+
+local function AuraBindFrame(state, index)
+    if index == 1 then
+        return state.frame
+    end
+    state.auraBindFrames = state.auraBindFrames or {}
+    local slot = index - 1
+    local frame = state.auraBindFrames[slot]
+    if not frame then
+        frame = CreateFrame("Frame")
+        frame:SetScript("OnEvent", state.frame:GetScript("OnEvent"))
+        state.auraBindFrames[slot] = frame
+    end
+    return frame
+end
+
 function S.BindAuraUnits(state)
     local frame = state.frame
     if not frame then
         return
     end
-    pcall(frame.UnregisterEvent, frame, "UNIT_AURA")
+    UnbindAuraFrames(state)
     local units = S.FillAuraUnits(state)
-    if frame.RegisterUnitEvent then
-        local ok = pcall(frame.RegisterUnitEvent, frame, "UNIT_AURA", unpack(units))
-        if not ok then
-            pcall(frame.RegisterEvent, frame, "UNIT_AURA")
+    if not frame.RegisterUnitEvent then
+        return
+    end
+    local batchIndex = 0
+    local i = 1
+    while i <= #units do
+        local last = i + AURA_UNIT_BATCH - 1
+        if last > #units then
+            last = #units
         end
-    else
-        pcall(frame.RegisterEvent, frame, "UNIT_AURA")
+        batchIndex = batchIndex + 1
+        local bindFrame = AuraBindFrame(state, batchIndex)
+        local ok = bindFrame and pcall(bindFrame.RegisterUnitEvent, bindFrame, "UNIT_AURA", unpack(units, i, last))
+        if not ok then
+            -- Keep the unit filter. Do not fall back to unfiltered UNIT_AURA.
+            for u = i, last do
+                batchIndex = batchIndex + 1
+                local one = AuraBindFrame(state, batchIndex)
+                if one then
+                    pcall(one.RegisterUnitEvent, one, "UNIT_AURA", units[u])
+                end
+            end
+        end
+        i = last + 1
     end
 end
 
@@ -3741,7 +3847,11 @@ function S.MakeAuraCache()
             return
         end
         state.unitAuraPending = true
-        S.After(0.05, function()
+        local delay = 0.05
+        if S.CombatLockdown and S.CombatLockdown() then
+            delay = 0.12
+        end
+        S.After(delay, function()
             state.unitAuraPending = false
             for unit in pairs(state.pendingUnits) do
                 state.pendingUnits[unit] = nil
@@ -3952,9 +4062,6 @@ function S.MakeAuraCache()
                 end
             end
             return cache.list
-        end,
-        EnableGroupAuras = function()
-            EnableGroupAuras()
         end,
         EnableNameplateAuras = function()
             EnableNameplateAuras()
