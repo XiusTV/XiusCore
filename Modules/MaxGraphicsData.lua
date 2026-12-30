@@ -1303,10 +1303,8 @@ NS.FEATURES = {
     },
 }
 
-NS.RELOAD_OPTIONS = {
-    showSoftTargetObjectIcons = "Show soft-target object/gather icons",
-    showSoftTargetInteractIcons = "Show soft-target NPC/quest giver icons",
-}
+-- Soft-target icon CVars apply immediately through NS.ApplySoftTargetIcons.
+NS.RELOAD_OPTIONS = {}
 
 NS.FEATURE_BY_KEY = {}
 NS.FEATURE_CVARS = {}

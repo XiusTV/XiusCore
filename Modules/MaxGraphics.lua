@@ -17,7 +17,7 @@ NS._rt = NS._rt or {
     fogSyncGen = 0,
     reloadPending = false,
     reloadAsked = nil,
-    outlineFast = 0.5,
+    outlineFast = 1.0,
     loginSettleSeconds = 4.35,
     applyingProtect = false,
     missingCVars = {},
@@ -1431,10 +1431,6 @@ function NS.ToggleFeature(key, enabled)
         end
         NS.ApplyGathering()
         NS.RefreshOptions()
-        if NS.RELOAD_OPTIONS and NS.RELOAD_OPTIONS[key] then
-            NS.SyncReloadFlag()
-            NS.PromptReload()
-        end
         return
     end
 end

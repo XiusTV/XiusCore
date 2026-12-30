@@ -136,6 +136,27 @@ function XiusUI:UnregisterEvent(event, handler)
     end
 end
 
+function XiusUI:CountRegisteredEvents()
+    local n = 0
+    for _, bucket in pairs(self._handlers) do
+        if bucket and #bucket > 0 then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+function XiusUI:ListRegisteredEvents()
+    local out = {}
+    for event, bucket in pairs(self._handlers) do
+        if bucket and #bucket > 0 then
+            out[#out + 1] = event
+        end
+    end
+    table.sort(out)
+    return out
+end
+
 function XiusUI:FireEvent(event, ...)
     local bucket = self._handlers[event]
     if not bucket then

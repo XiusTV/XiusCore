@@ -19,7 +19,7 @@ Install Core first, then enable only the companion modules you want. Every modul
 - **Persistent chat history** — Keeps recent chat lines across reloads/relogs (Combat Log excluded), with clickable links preserved
 - **Addon usage profiler** — On-demand memory/CPU table with search, suite filter, sorting, and garbage collection (idle when closed)
 - **Optional Quality of Life toolkit**
-  - Loot & vendors: faster auto-loot, auto-sell grays, auto-repair
+  - Loot & vendors: faster auto-loot, auto-sell grays, auto-repair, vendor item search
   - Training & quests: Train All, quest log collapse on the map, difficulty-colored quest levels, optional auto-accept/turn-in and related helpers
   - Social & group: default role, whisper-keyword invites, friend/guild auto-accept, stranger invite/duel blocking, battleground auto-release
   - Interface & combat: hide Blizzard party/raid frames, hide the All Objectives tracker, class-colored name backgrounds, durability readout, auto-stand/dismount, easy destroy, error-text hiding, mount/train emote muting

@@ -195,7 +195,15 @@ Data.defaults = {
     chatHistoryArrows = true,
     fasterLoot = false,
     autoSellJunk = false,
+    sellUnusedMats = false,
+    sellOtherClassReagents = false,
+    sellUnusableGear = false,
+    sellOutleveledConsumables = false,
+    sellOutleveledWhiteGear = false,
+    keepUncollectedAppearances = true,
+    sellValueThreshold = 10000,
     autoRepair = false,
+    vendorSearchEnabled = true,
     trainAllButton = true,
     hideBlizzardPartyRaid = false,
     pvpAfkWarning = true,
@@ -3652,6 +3660,9 @@ function QOL:Apply()
     if self.ApplyLootVendorSettings then
         self:ApplyLootVendorSettings()
     end
+    if ns.VendorSearch and ns.VendorSearch.Apply then
+        ns.VendorSearch.Apply()
+    end
     if self.ApplyTrainAllSettings then
         self:ApplyTrainAllSettings()
     end
@@ -4088,19 +4099,363 @@ function H.ItemSellPrice(itemID, link, stackCount)
     return sell * count
 end
 
--- Zero-allocation check: returns true, stackSellPrice if the slot holds unlocked sellable poor-quality junk.
+H.TOOL_NAMES = {
+    "mining pick", "skinning knife", "blacksmith hammer", "arclight spanner",
+    "gyromatic micro-adjustor", "jeweler's kit", "runed copper rod", "runed silver rod",
+    "runed golden rod", "runed truesilver rod", "runed arcanite rod", "fishing pole",
+}
+
+H.CLASS_WEAPONS = {
+    WARRIOR = { [0] = true, [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [10] = true, [13] = true, [15] = true, [16] = true, [18] = true },
+    PALADIN = { [0] = true, [1] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true },
+    HUNTER = { [0] = true, [1] = true, [2] = true, [3] = true, [6] = true, [7] = true, [8] = true, [10] = true, [13] = true, [15] = true, [16] = true, [18] = true },
+    ROGUE = { [0] = true, [2] = true, [3] = true, [4] = true, [7] = true, [13] = true, [15] = true, [16] = true, [18] = true },
+    PRIEST = { [4] = true, [10] = true, [15] = true, [19] = true },
+    SHAMAN = { [0] = true, [1] = true, [4] = true, [5] = true, [10] = true, [13] = true, [15] = true },
+    MAGE = { [7] = true, [10] = true, [15] = true, [19] = true },
+    WARLOCK = { [7] = true, [10] = true, [15] = true, [19] = true },
+    DRUID = { [4] = true, [5] = true, [6] = true, [10] = true, [13] = true, [15] = true },
+}
+
+H.CLASS_ARMOR = {
+    WARRIOR = { [1] = true, [2] = true, [3] = true, [4] = true, [6] = true },
+    PALADIN = { [1] = true, [2] = true, [3] = true, [4] = true, [6] = true },
+    HUNTER = { [1] = true, [2] = true, [3] = true },
+    SHAMAN = { [1] = true, [2] = true, [3] = true, [6] = true },
+    ROGUE = { [1] = true, [2] = true },
+    DRUID = { [1] = true, [2] = true },
+    PRIEST = { [1] = true },
+    MAGE = { [1] = true },
+    WARLOCK = { [1] = true },
+}
+
+function H.PlayerClass()
+    if not UnitClass then
+        return nil
+    end
+    local ok, _, eng = pcall(UnitClass, "player")
+    if ok and not H.Hidden(eng) and type(eng) == "string" then
+        return eng
+    end
+    return nil
+end
+
+function H.PlayerLevel()
+    if not UnitLevel then
+        return 1
+    end
+    local ok, lvl = pcall(UnitLevel, "player")
+    return (ok and H.PlainNumber(lvl)) or 1
+end
+
+function H.ItemFacts(itemID, link)
+    local name, quality, reqLevel, equipLoc, price, classID, subClassID
+    local query = link or itemID
+    if C_Item and C_Item.GetItemInfo then
+        local ok, n, _, q, _, req, _, _, eq, _, _, vendor, cid, sid = pcall(C_Item.GetItemInfo, query)
+        if ok then
+            name, quality, reqLevel, equipLoc, price, classID, subClassID = n, q, req, eq, vendor, cid, sid
+        end
+    end
+    if (not classID) and C_Item and C_Item.GetItemInfoInstant then
+        local ok, _, _, _, eq, _, cid, sid = pcall(C_Item.GetItemInfoInstant, query)
+        if ok then
+            equipLoc = equipLoc or eq
+            classID = classID or cid
+            subClassID = subClassID or sid
+        end
+    end
+    return H.Hidden(name) and nil or name, H.PlainNumber(quality), H.PlainNumber(reqLevel) or 0,
+        (not H.Hidden(equipLoc)) and equipLoc or nil, H.PlainNumber(price) or 0,
+        H.PlainNumber(classID), H.PlainNumber(subClassID)
+end
+
+function H.QuestNeedsItem(itemID, name)
+    if C_Container and C_Container.GetContainerItemQuestInfo then
+        -- Caller may pass bag info separately. Name/id checks below still apply.
+    end
+    local guide = _G.XiusGuide
+    if type(guide) == "table" and type(guide.ItemNeeded) == "function" then
+        local ok, needed = pcall(guide.ItemNeeded, itemID, name)
+        if ok and needed then
+            return true
+        end
+    end
+    local rxp = _G.RXPGuides
+    if type(rxp) == "table" and type(rxp.activeItems) == "table" and itemID and rxp.activeItems[itemID] then
+        return true
+    end
+    if name and C_QuestLog and C_QuestLog.GetQuestObjectives and C_QuestLog.GetNumQuestLogEntries then
+        local okN, entries = pcall(C_QuestLog.GetNumQuestLogEntries)
+        entries = okN and H.PlainNumber(entries) or 0
+        local needle = lower(name)
+        for i = 1, entries do
+            local qid
+            if C_QuestLog.GetQuestIDForLogIndex then
+                local okQ, id = pcall(C_QuestLog.GetQuestIDForLogIndex, i)
+                qid = okQ and H.PlainNumber(id) or nil
+            end
+            if qid then
+                local okO, objs = pcall(C_QuestLog.GetQuestObjectives, qid)
+                if okO and type(objs) == "table" and not H.Hidden(objs) then
+                    for j = 1, #objs do
+                        local obj = objs[j]
+                        local text = type(obj) == "table" and obj.text or nil
+                        if type(text) == "string" and not H.Hidden(text) and find(lower(text), needle, 1, true) then
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+function H.InGearSet(itemID)
+    local gear = _G.XiusGearSet
+    if type(gear) == "table" and type(gear.SetsContainingItem) == "function" then
+        local ok, text = pcall(gear.SetsContainingItem, itemID)
+        if ok and text then
+            return true
+        end
+    end
+    local core = XiusUI
+    if core and core.UseService then
+        -- Gear set membership is also exposed on the addon global when loaded.
+    end
+    if itemID and _G.XiusGearSetDB then
+        -- Saved sets are checked through the live addon when it is loaded.
+    end
+    return false
+end
+
+function H.IsProfessionTool(name, classID, subClassID)
+    if classID == 2 and subClassID == 20 then
+        return true
+    end
+    if type(name) ~= "string" then
+        return false
+    end
+    local n = lower(name)
+    for i = 1, #H.TOOL_NAMES do
+        if find(n, H.TOOL_NAMES[i], 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+function H.UncollectedLook(itemID, link)
+    local api = C_TransmogCollection
+    if type(api) ~= "table" then
+        return false
+    end
+    if api.PlayerHasTransmogByItemInfo then
+        local ok, has = pcall(api.PlayerHasTransmogByItemInfo, link or itemID)
+        if ok and has == false then
+            return true
+        end
+        if ok then
+            return false
+        end
+    end
+    if api.GetItemInfo and api.PlayerHasTransmogItemModifiedAppearance then
+        local packed = { pcall(api.GetItemInfo, link or itemID) }
+        local sourceID = H.PlainNumber(packed[9])
+        if packed[1] and sourceID then
+            local okH, has = pcall(api.PlayerHasTransmogItemModifiedAppearance, sourceID)
+            if okH and has == false then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function H.MarketCopper(itemID, link, count)
+    local vendor = H.ItemSellPrice(itemID, link, count)
+    local market = vendor
+    if XiusUI and XiusUI.GetMarketPrice then
+        local ok, price = pcall(XiusUI.GetMarketPrice, XiusUI, link or itemID)
+        price = ok and H.PlainNumber(price) or nil
+        if price and price > market then
+            market = price * (count or 1)
+        end
+    end
+    return market, vendor
+end
+
+function H.MustKeep(bag, slot, info, name, classID, subClassID, unitPrice)
+    local itemID = info.itemID
+    if info.hasLoot then
+        return "Openable container"
+    end
+    if classID == 12 then
+        return "Quest item"
+    end
+    if C_Container and C_Container.GetContainerItemQuestInfo then
+        local ok, quest = pcall(C_Container.GetContainerItemQuestInfo, bag, slot)
+        if ok and type(quest) == "table" and not H.Hidden(quest) and (quest.isQuestItem or quest.questID) then
+            return "Quest item"
+        end
+    end
+    if H.QuestNeedsItem(itemID, name) then
+        return "Needed by a quest or guide"
+    end
+    if H.InGearSet(itemID) then
+        return "In a gear set"
+    end
+    if H.IsProfessionTool(name, classID, subClassID) then
+        return "Profession tool"
+    end
+    if (classID == 2 or classID == 4) and H.UncollectedLook(itemID, info.hyperlink) then
+        return "Uncollected appearance"
+    end
+    local db = QOL:GetDB()
+    local threshold = db and H.PlainNumber(db.sellValueThreshold) or 10000
+    local count = H.PlainNumber(info.stackCount) or 1
+    local value = H.MarketCopper(itemID, info.hyperlink, count)
+    if classID == 7 and value >= threshold then
+        return "Above value threshold"
+    end
+    if unitPrice and (unitPrice * count) >= threshold and classID == 7 then
+        return "Above value threshold"
+    end
+    return nil
+end
+
+function H.ClutterKind(info, name, quality, reqLevel, equipLoc, classID, subClassID)
+    local db = QOL:GetDB()
+    if not db then
+        return nil
+    end
+    local class = H.PlayerClass()
+    local level = H.PlayerLevel()
+    if db.sellUnusedMats and classID == 7 and (subClassID == 5 or subClassID == 6 or subClassID == 8 or subClassID == 9) then
+        local prof = nil
+        if XiusUI and XiusUI.UseService then
+            local ok, cache = pcall(XiusUI.UseService, XiusUI, "ProfessionCache")
+            if ok then
+                prof = cache
+            end
+        end
+        if type(prof) == "table" and prof.GetRank then
+            local keep = false
+            if subClassID == 8 then
+                keep = (prof:GetRank(nil, "Cooking") or 0) > 0
+            elseif subClassID == 6 then
+                keep = (prof:GetRank(nil, "Skinning") or 0) > 0 or (prof:GetRank(nil, "Leatherworking") or 0) > 0
+            elseif subClassID == 5 then
+                keep = (prof:GetRank(nil, "Tailoring") or 0) > 0
+            elseif subClassID == 9 then
+                keep = (prof:GetRank(nil, "Herbalism") or 0) > 0 or (prof:GetRank(nil, "Alchemy") or 0) > 0
+            end
+            if not keep then
+                return "unused material"
+            end
+        end
+    end
+    if db.sellOtherClassReagents and classID == 5 and IsUsableItem then
+        local ok, usable = pcall(IsUsableItem, info.hyperlink or info.itemID)
+        if ok and usable == false then
+            return "other class reagent"
+        end
+    end
+    if db.sellUnusableGear and (classID == 2 or classID == 4) and quality and quality <= 1 then
+        local armorSet = class and H.CLASS_ARMOR[class]
+        if classID == 4 and armorSet and subClassID and subClassID > 0 and not armorSet[subClassID] then
+            if equipLoc ~= "INVTYPE_CLOAK" and equipLoc ~= "INVTYPE_BODY" and equipLoc ~= "INVTYPE_TABARD" then
+                return "unusable armor"
+            end
+        end
+        local weaponSet = class and H.CLASS_WEAPONS[class]
+        if classID == 2 and weaponSet and subClassID and not weaponSet[subClassID] then
+            return "unusable weapon"
+        end
+    end
+    if db.sellOutleveledConsumables and classID == 0 and reqLevel > 0 and reqLevel + 5 <= level then
+        return "outleveled consumable"
+    end
+    if db.sellOutleveledWhiteGear and (classID == 2 or classID == 4) and quality == 1 and reqLevel > 0 and reqLevel + 5 <= level then
+        return "outleveled white gear"
+    end
+    return nil
+end
+
+function H.IsUncollectedAppearance(itemID, hyperlink)
+    local tc = _G.C_TransmogCollection
+    if not tc then
+        return false
+    end
+    local target = hyperlink or itemID
+    if not target then
+        return false
+    end
+    if type(tc.GetItemInfo) == "function" then
+        local ok, appearanceID, sourceID = pcall(tc.GetItemInfo, target)
+        if ok and appearanceID and not H.Hidden(appearanceID) then
+            if sourceID and not H.Hidden(sourceID) and type(tc.GetSourceInfo) == "function" then
+                local okS, sInfo = pcall(tc.GetSourceInfo, sourceID)
+                if okS and type(sInfo) == "table" and not H.Hidden(sInfo) and sInfo.isCollected ~= nil and not H.Hidden(sInfo.isCollected) then
+                    return not sInfo.isCollected
+                end
+            end
+            if type(tc.PlayerHasTransmogByItemInfo) == "function" then
+                local okH, has = pcall(tc.PlayerHasTransmogByItemInfo, target)
+                if okH and not H.Hidden(has) then
+                    return not has
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- Returns true, stackSellPrice if the slot should be auto-sold.
 function H.CheckJunkSlot(bag, slot)
     if C_Container and C_Container.GetContainerItemInfo then
         local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
         if not ok or H.Hidden(info) or type(info) ~= "table" then
             return false, 0
         end
-        if not H.IsPoorQuality(info.quality) or H.Blocked(info.isLocked) or H.Blocked(info.hasNoValue) then
+        if H.Blocked(info.isLocked) or H.Blocked(info.hasNoValue) then
+            return false, 0
+        end
+        local name, quality, reqLevel, equipLoc, unitPrice, classID, subClassID = H.ItemFacts(info.itemID, info.hyperlink)
+        if H.MustKeep(bag, slot, info, name, classID, subClassID, unitPrice) then
+            return false, 0
+        end
+        local db = QOL:GetDB()
+        if db and db.keepUncollectedAppearances ~= false and (classID == 2 or classID == 4) then
+            if H.IsUncollectedAppearance(info.itemID, info.hyperlink) then
+                return false, 0
+            end
+        end
+        local grey = db and db.autoSellJunk and H.IsPoorQuality(info.quality or quality)
+        local clutter = H.ClutterKind(info, name, quality or info.quality, reqLevel, equipLoc, classID, subClassID)
+        if not grey and not clutter then
             return false, 0
         end
         return true, H.ItemSellPrice(info.itemID, info.hyperlink, info.stackCount)
     end
     return false, 0
+end
+
+function H.AutoSellPreview()
+    local lines = {}
+    local lastBag = H.BagSlotCount and H.BagSlotCount() or 4
+    for bag = 0, lastBag do
+        local slots = H.ContainerSlots and H.ContainerSlots(bag) or 0
+        for slot = 1, slots do
+            local sell, price = H.CheckJunkSlot(bag, slot)
+            if sell then
+                local link = C_Container and C_Container.GetContainerItemLink and C_Container.GetContainerItemLink(bag, slot)
+                lines[#lines + 1] = format("%s  %s", tostring(link or ("bag " .. bag .. " slot " .. slot)), H.CoinString(price or 0))
+            end
+        end
+    end
+    return lines
 end
 
 function H.UseBagItem(bag, slot)
@@ -4164,8 +4519,25 @@ local function ShouldYieldToMasterLooter()
     return false
 end
 
+local function XiusLootFastLootOn()
+    local loot = _G.XiusLoot
+    if type(loot) == "table" and type(loot.IsModuleEnabled) == "function" then
+        local ok, on = pcall(loot.IsModuleEnabled, "fastLoot")
+        if ok and on then
+            return true
+        end
+    end
+    local ldb = LootSettingsDB()
+    local mods = type(ldb) == "table" and ldb.modules
+    return type(mods) == "table" and mods.fastLoot == true
+end
+
 function H.ShouldAutoLoot()
     if not H.OptionOn("fasterLoot") then
+        return false
+    end
+    -- Xius Loot owns gathering-safe fast loot when that module is on.
+    if XiusLootFastLootOn() then
         return false
     end
     -- Yield to XiusLoot Master Looter rules so LootSlot() never races GiveMasterLoot().
@@ -4187,6 +4559,15 @@ end
 
 function H.FastLoot()
     if State.lootBusy or not H.ShouldAutoLoot() then
+        return
+    end
+    -- Wait one frame so gathering trackers can read the open loot window.
+    if not State.lootDeferred and C_Timer and C_Timer.After then
+        State.lootDeferred = true
+        C_Timer.After(0, function()
+            State.lootDeferred = false
+            H.FastLoot()
+        end)
         return
     end
     local now = GetTime and GetTime() or 0
@@ -4331,7 +4712,8 @@ function H.SellJunkAndRepair()
     if State.sellingJunk or not H.MerchantIsOpen() then
         return
     end
-    if not H.OptionOn("autoSellJunk") then
+    if not (H.OptionOn("autoSellJunk") or H.OptionOn("sellUnusedMats") or H.OptionOn("sellOtherClassReagents")
+        or H.OptionOn("sellUnusableGear") or H.OptionOn("sellOutleveledConsumables") or H.OptionOn("sellOutleveledWhiteGear")) then
         H.AutoRepair()
         return
     end
@@ -4359,13 +4741,14 @@ function H.SellJunkAndRepair()
             for i = 1, #rows do
                 local row = rows[i]
                 local slotKey = (row.bag or 0) * 100 + (row.slot or 0)
-                if not State.seenSlots[slotKey] and H.IsPoorQuality(row.quality) and not row.locked and not row.noValue then
+                local sell, price = H.CheckJunkSlot(row.bag, row.slot)
+                if not State.seenSlots[slotKey] and sell then
                     if batchSold < Data.SELL_BATCH_LIMIT then
                         State.seenSlots[slotKey] = true
                         if pcall(H.UseBagItem, row.bag, row.slot) then
                             batchSold = batchSold + 1
                             totalSold = totalSold + 1
-                            totalValue = totalValue + H.ItemSellPrice(row.itemID, row.link, row.count)
+                            totalValue = totalValue + (price or 0)
                         end
                     else
                         moreRemain = true
@@ -4448,17 +4831,22 @@ State.merchantEvents = false
 State.lootEvents = false
 
 function H.SyncMerchantEvents()
-    local want = H.OptionOn("autoRepair") or H.OptionOn("autoSellJunk")
+    local want = H.OptionOn("autoRepair") or H.OptionOn("autoSellJunk") or H.OptionOn("sellUnusedMats")
+        or H.OptionOn("sellOtherClassReagents") or H.OptionOn("sellUnusableGear")
+        or H.OptionOn("sellOutleveledConsumables") or H.OptionOn("sellOutleveledWhiteGear")
     if want == State.merchantEvents then
         return
     end
     State.merchantEvents = want
     if want then
         pcall(State.qolEventFrame.RegisterEvent, State.qolEventFrame, "MERCHANT_SHOW")
-        pcall(State.qolEventFrame.RegisterEvent, State.qolEventFrame, "MERCHANT_CLOSED")
+        if _G.MerchantFrame and _G.MerchantFrame:IsShown() then
+            pcall(State.qolEventFrame.RegisterEvent, State.qolEventFrame, "MERCHANT_CLOSED")
+        end
     else
         pcall(State.qolEventFrame.UnregisterEvent, State.qolEventFrame, "MERCHANT_SHOW")
         pcall(State.qolEventFrame.UnregisterEvent, State.qolEventFrame, "MERCHANT_CLOSED")
+        pcall(State.qolEventFrame.UnregisterEvent, State.qolEventFrame, "MERCHANT_UPDATE")
     end
 end
 
@@ -4471,7 +4859,6 @@ function H.SyncLootEvents()
     if want then
         pcall(State.qolEventFrame.RegisterEvent, State.qolEventFrame, "LOOT_READY")
         pcall(State.qolEventFrame.RegisterEvent, State.qolEventFrame, "LOOT_OPENED")
-        pcall(State.qolEventFrame.RegisterEvent, State.qolEventFrame, "LOOT_CLOSED")
     else
         pcall(State.qolEventFrame.UnregisterEvent, State.qolEventFrame, "LOOT_READY")
         pcall(State.qolEventFrame.UnregisterEvent, State.qolEventFrame, "LOOT_OPENED")
@@ -4509,11 +4896,15 @@ end
 
 State.onLootVendorEvent = function(event)
     if event == "LOOT_READY" or event == "LOOT_OPENED" then
+        pcall(State.qolEventFrame.RegisterEvent, State.qolEventFrame, "LOOT_CLOSED")
         H.FastLoot()
     elseif event == "LOOT_CLOSED" then
         State.lastLootAt = 0
         State.lootBusy = false
+        pcall(State.qolEventFrame.UnregisterEvent, State.qolEventFrame, "LOOT_CLOSED")
     elseif event == "MERCHANT_SHOW" then
+        pcall(State.qolEventFrame.RegisterEvent, State.qolEventFrame, "MERCHANT_CLOSED")
+        pcall(State.qolEventFrame.RegisterEvent, State.qolEventFrame, "MERCHANT_UPDATE")
         if C_Timer and C_Timer.After then
             C_Timer.After(0.15, H.HandleMerchantVisit)
         else
@@ -4522,6 +4913,8 @@ State.onLootVendorEvent = function(event)
     elseif event == "MERCHANT_CLOSED" then
         State.merchantQueued = false
         State.sellingJunk = false
+        pcall(State.qolEventFrame.UnregisterEvent, State.qolEventFrame, "MERCHANT_CLOSED")
+        pcall(State.qolEventFrame.UnregisterEvent, State.qolEventFrame, "MERCHANT_UPDATE")
     elseif event == "PLAYER_REGEN_ENABLED" then
         if State.pendingCvarUpdate and QOL.ApplyLootVendorSettings then
             QOL:ApplyLootVendorSettings("fasterLoot")
@@ -4534,6 +4927,77 @@ end
 
 H.SyncMerchantEvents()
 H.SyncLootEvents()
+
+if XiusUI and XiusUI.AddItemTooltipHandler then
+    XiusUI:AddItemTooltipHandler("XiusAutoSell", 40, function(tooltip, data)
+        if not tooltip or type(data) ~= "table" then
+            return
+        end
+        local link = data.hyperlink
+        if type(link) ~= "string" or H.Hidden(link) then
+            return
+        end
+        local bag, slot = data.bag, data.slot
+        if type(bag) ~= "number" or type(slot) ~= "number" then
+            local lastBag = H.BagSlotCount()
+            for b = 0, lastBag do
+                local slots = H.ContainerSlots(b)
+                for s = 1, slots do
+                    local bagLink = C_Container and C_Container.GetContainerItemLink and C_Container.GetContainerItemLink(b, s)
+                    if bagLink == link then
+                        bag, slot = b, s
+                        break
+                    end
+                end
+                if type(bag) == "number" and type(slot) == "number" then
+                    break
+                end
+            end
+        end
+        if type(bag) == "number" and type(slot) == "number" then
+            local sell = H.CheckJunkSlot(bag, slot)
+            if sell then
+                tooltip:AddLine("Auto-sell: flagged for the next vendor visit", 0.85, 0.72, 0.35)
+            end
+        end
+    end)
+end
+
+if type(SlashCmdList) == "table" and not SlashCmdList.XIUSSELL then
+    local taken = false
+    for name in pairs(SlashCmdList) do
+        local index = 1
+        while true do
+            local bound = _G["SLASH_" .. name .. index]
+            if type(bound) ~= "string" then
+                break
+            end
+            if bound == "/xsell" then
+                taken = true
+            end
+            index = index + 1
+        end
+    end
+    if not taken then
+        _G.SLASH_XIUSSELL1 = "/xsell"
+        SlashCmdList.XIUSSELL = function(msg)
+            msg = lower(tostring(msg or ""))
+            if msg ~= "" and msg ~= "list" then
+                QOL:Print("Usage: /xsell list")
+                return
+            end
+            local lines = H.AutoSellPreview()
+            if #lines == 0 then
+                QOL:Print("Nothing is flagged for auto-sell.")
+                return
+            end
+            QOL:Print("Auto-sell preview:")
+            for i = 1, #lines do
+                QOL:Print(lines[i])
+            end
+        end
+    end
+end
 
 end
 

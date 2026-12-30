@@ -36,8 +36,8 @@ function UI:ApplyLibraryPolicy()
     end
 end
 
-local PROFILE_KEYS = { "general", "quest", "qol", "druidMana", "threat", "xprep", "graphics", "marks", "itsdead", "tooltip", "onebank", "lfg", "debug", "gearset", "maps", "spellupgrade" }
-local CORE_PROFILE_KEYS = { general = true, qol = true, druidMana = true }
+local PROFILE_KEYS = { "general", "quest", "qol", "druidMana", "threat", "xprep", "graphics", "marks", "itsdead", "tooltip", "onebank", "lfg", "debug", "gearset", "maps" }
+local CORE_PROFILE_KEYS = { general = true, qol = true, druidMana = true, debug = true }
 
 local function CopyValue(value, seen)
     if type(value) ~= "table" then
@@ -217,10 +217,6 @@ function XiusUI:ApplyProfileModules()
     local qolQuest = modules.QoL
     if qolQuest and qolQuest.ApplyQuestLog then
         pcall(qolQuest.ApplyQuestLog, qolQuest)
-    end
-    local spell = modules.SpellUpgrade or modules.SpellRanks
-    if spell and spell.ApplySettings then
-        pcall(spell.ApplySettings, spell)
     end
 end
 
@@ -545,11 +541,11 @@ local SLASH_PAGES = {
     dead = "ItsDead",
     xid = "ItsDead",
     xiusitsdead = "ItsDead",
-    buff = "BuffTracker",
-    buffs = "BuffTracker",
-    bufftracker = "BuffTracker",
-    xbt = "BuffTracker",
-    xiusbufftracker = "BuffTracker",
+    buff = "XPRep",
+    buffs = "XPRep",
+    bufftracker = "XPRep",
+    xbt = "XPRep",
+    xiusbufftracker = "XPRep",
     frames = "Frames",
     frame = "Frames",
     xf = "Frames",
@@ -559,9 +555,6 @@ local SLASH_PAGES = {
     gear = "GearSet",
     xgs = "GearSet",
     xiusgearset = "GearSet",
-    debug = "Debug",
-    xdebug = "Debug",
-    xiusdebug = "Debug",
     quest = "QoL",
     quests = "QoL",
     qlc = "QoL",
@@ -572,11 +565,11 @@ local SLASH_PAGES = {
     streak = "XPRep",
     kill = "XPRep",
     killstreak = "XPRep",
-    spell = "SpellUpgrade",
-    spells = "SpellUpgrade",
-    ranks = "SpellUpgrade",
-    spellranks = "SpellUpgrade",
-    spellupgrade = "SpellUpgrade",
+    spell = "XPRep",
+    spells = "XPRep",
+    ranks = "XPRep",
+    spellranks = "XPRep",
+    spellupgrade = "XPRep",
     map = "Maps",
     maps = "Maps",
     flight = "Maps",
@@ -596,27 +589,37 @@ local SLASH_PAGES = {
     xmark = "Marks",
     xdead = "ItsDead",
     xgear = "GearSet",
-    xbug = "Debug",
     xgfx = "Graphics",
     xkill = "XPRep",
-    xspell = "SpellUpgrade",
+    xspell = "XPRep",
     xmaps = "Maps",
     xtt = "Tooltip",
     xtooltip = "Tooltip",
+    commerce = "Commerce",
+    xcommerce = "Commerce",
     bank = "OneBank",
     onebank = "OneBank",
     xbank = "OneBank",
     lfg = "LFG",
     xlfg = "LFG",
+    chat = "Chat",
+    xchat = "Chat",
+    xiuschat = "Chat",
     auction = "Auction",
     auctions = "Auction",
     xa = "Auction",
     xiusauction = "Auction",
+    guildprofessions = "GuildProfessions",
+    gprof = "GuildProfessions",
+    xgprof = "GuildProfessions",
+    professions = "GuildProfessions",
     guide = "Guide",
     guides = "Guide",
     xg = "Guide",
     xguide = "Guide",
     xiusguide = "Guide",
+    guidenav = "GuideNav",
+    nav = "GuideNav",
 }
 
 SLASH_XIUSUI1 = "/xius"
@@ -649,8 +652,8 @@ SlashCmdList.XIUSUI = function(message)
         XiusUI:OpenOptions("ItsDead")
     elseif text == "gear set" or text == "gearset" then
         XiusUI:OpenOptions("GearSet")
-    elseif text == "debug" or text == "xdebug" or text == "xius debug" then
-        XiusUI:OpenOptions("Debug")
+    elseif text == "debug" or text == "xdebug" or text == "xiusdebug" or text == "xbug" or text == "xius debug" then
+        XiusUI:OpenOptions("General", "debug")
     elseif text == "buttons" or text == "minimap" or text == "minimap buttons" or string.find(text, "^buttons%s") then
         local collector = XiusUI.modules and XiusUI.modules.MinimapButtons
         local rest = ""

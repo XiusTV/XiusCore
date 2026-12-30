@@ -15,7 +15,7 @@ local remove = table.remove
 
 XiusUI = XiusUI or {}
 
-XiusUI.VERSION = "1.5.7"
+XiusUI.VERSION = "1.5.10"
 XiusUI.TITLE = "Xius Core"
 XiusUI.isCore = true
 
@@ -290,21 +290,16 @@ XiusUI.PAGE_ORDER = {
     { id = "XPRep", label = "Tracker", icon = "Interface\\Icons\\INV_Misc_Coin_01" },
     { id = "Marks", label = "Marks Bar", icon = "Interface\\Icons\\Ability_Hunter_MarkedForDeath" },
     { id = "ItsDead", label = "It's Dead", icon = "Interface\\AddOns\\XiusItsDead\\icon" },
-    { id = "BuffTracker", label = "Buff Tracker", icon = "Interface\\Icons\\Spell_Holy_MagicalSentry" },
     { id = "Frames", label = "Frames", icon = "Interface\\Icons\\Spell_Holy_FlashHeal" },
-    { id = "Nameplates", label = "Plates", icon = "Interface\\Icons\\Ability_Hunter_SniperShot" },
     { id = "QoL", label = "Quality of Life", icon = "Interface\\Icons\\INV_Misc_Wrench_01" },
     { id = "Maps", label = "Maps", icon = "Interface\\Icons\\INV_Misc_Map_01" },
     { id = "LFG", label = "LFG", icon = "Interface\\Icons\\INV_Misc_GroupNeedMore" },
     { id = "Tooltip", label = "Tooltip", icon = "Interface\\Icons\\INV_Misc_Note_01" },
     { id = "ClassQoL", label = "Class QoL", icon = "Interface\\Icons\\Ability_Druid_TreeofLife" },
     { id = "Graphics", label = "Max Graphics", icon = "Interface\\Icons\\INV_Misc_Gem_Pearl_03" },
-    { id = "Debug", label = "Debug", icon = "Interface\\Icons\\INV_Misc_PunchCards_Red" },
     { id = "GearSet", label = "Gear Set", icon = "Interface\\Icons\\INV_Chest_Plate_20" },
-    { id = "OneBank", label = "One Bank", icon = "Interface\\Icons\\INV_Box_02" },
-    { id = "Auction", label = "Auction", icon = "Interface\\Icons\\INV_Misc_Coin_02" },
+    { id = "Commerce", label = "Commerce", icon = "Interface\\Icons\\INV_Misc_Coin_02" },
     { id = "Guide", label = "Guide", icon = "Interface\\Icons\\INV_Misc_Book_09" },
-    { id = "SpellUpgrade", label = "Spell Upgrade", icon = "Interface\\Icons\\INV_Misc_Book_09" },
 }
 
 function XiusUI:Print(msg, important)

@@ -742,19 +742,9 @@ Lib.catalog = {
         curseForgeName = "Xius It's Dead",
         group = "HUD & Combat",
         order = 35,
-        description = "Predicts lethal DoTs and finishers, then marks the kill on target, focus, and nameplates.",
+        description = "Predicts lethal DoTs and finishers, and hosts lightweight Plater-style nameplates with threat colors, cast bars, and debuff tracking. Type /xdead or /xplates.",
         url = "https://www.curseforge.com/wow/addons/xius-its-dead/",
         addon = "XiusItsDead",
-    },
-    BuffTracker = {
-        id = "BuffTracker",
-        menuTitle = "Buff Tracker",
-        title = "Xius Buff Tracker",
-        curseForgeName = "Xius Buff Tracker",
-        group = "HUD & Combat",
-        order = 36,
-        description = "Tracks missing raid, class, pet, weapon, and consumable buffs with click-to-buff icons.",
-        addon = "XiusBuffTracker",
     },
     Frames = {
         id = "Frames",
@@ -765,16 +755,6 @@ Lib.catalog = {
         order = 37,
         description = "Lightweight party, raid, main tank, and pet unit frames with click-casting and HoT/debuff tracking.",
         addon = "XiusFrames",
-    },
-    Nameplates = {
-        id = "Nameplates",
-        menuTitle = "Plates",
-        title = "Xius Plates",
-        curseForgeName = "Xius Plates",
-        group = "HUD & Combat",
-        order = 38,
-        description = "Lightweight Plater-style nameplates with threat colors, cast bars, and simple indicators. Type /xplates.",
-        addon = "XiusPlates",
     },
     GearSet = {
         id = "GearSet",
@@ -787,35 +767,15 @@ Lib.catalog = {
         url = "https://www.curseforge.com/wow/addons/xius-gear-set/",
         addon = "XiusGearSet",
     },
-    OneBank = {
-        id = "OneBank",
-        menuTitle = "One Bank",
-        title = "Xius One Bank",
-        curseForgeName = "Xius One Bank",
+    Commerce = {
+        id = "Commerce",
+        menuTitle = "Commerce",
+        title = "Xius Commerce",
+        curseForgeName = "Xius Commerce",
         group = "Utilities & System",
         order = 56,
-        description = "Unified single-frame bank combining all bank slots and bags with live search, bag highlighting, sorting, and offline viewing. Type /xbank.",
-        addon = "XiusOneBank",
-    },
-    Auction = {
-        id = "Auction",
-        menuTitle = "Auction",
-        title = "Xius Auction",
-        curseForgeName = "Xius Auction",
-        group = "Utilities & System",
-        order = 57,
-        description = "Live per-item auction prices, undercut posting, buy, and cancel tools. Type /xa.",
-        addon = "XiusAuction",
-    },
-    GuildProfessions = {
-        id = "GuildProfessions",
-        menuTitle = "Guild Professions",
-        title = "Xius Guild Professions",
-        curseForgeName = "Xius Guild Professions",
-        group = "Utilities & System",
-        order = 46,
-        description = "Track, search, and sync guild members' professions and craftable recipes. Type /xgprof.",
-        addon = "XiusGuildProfessions",
+        description = "Unified One Bank, Auction House, and Guild Professions suite. Type /xbank, /xa, or /xgprof.",
+        addon = "XiusCommerce",
     },
     Loot = {
         id = "Loot",
@@ -836,17 +796,6 @@ Lib.catalog = {
         order = 58,
         description = "Unified 3-mode leveling guide (Solo Fast, Group / Dungeon, Completionist) with shared GPS routing. Type /xguide.",
         addon = "XiusGuide",
-    },
-    Debug = {
-        id = "Debug",
-        menuTitle = "Debug",
-        title = "Xius Debug",
-        curseForgeName = "Xius Debug",
-        group = "Utilities & System",
-        order = 52,
-        description = "Captures Lua errors and taint warnings in a dark-charcoal viewer. Type /xbug or /xius debug.",
-        url = "https://www.curseforge.com/wow/addons/xius-debug/",
-        addon = "XiusDebug",
     },
     Usage = {
         id = "Usage",
@@ -892,7 +841,7 @@ Lib.catalog = {
         curseForgeName = "Xius LFG",
         group = "Utilities & System",
         order = 45,
-        description = "Dual-pane Group Finder browse with filters, whispers, and distance sort. Type /xlfg.",
+        description = "Dual-pane Group Finder and messenger-style Chat suite. Type /xlfg or /xchat.",
         addon = "XiusLFG",
     },
     Maps = {
@@ -913,17 +862,6 @@ Lib.catalog = {
         order = 47,
         builtin = true,
         description = "Class-specific quality-of-life tools.",
-    },
-    SpellUpgrade = {
-        id = "SpellUpgrade",
-        menuTitle = "Spell Upgrade",
-        title = "Spell Upgrade",
-        curseForgeName = "Xius Spell Upgrade",
-        group = "Utilities & System",
-        order = 70,
-        description = "Reviews outdated action-bar ranks, keeps intentional down-ranks, and can warn you or your group.",
-        url = "https://www.curseforge.com/wow/addons/xius-spell-upgrade",
-        addon = "XiusSpellUpgrade",
     },
     General = {
         id = "General",
@@ -956,8 +894,8 @@ Lib.catalog = {
 
 Lib.groupOrder = {
     { title = "Core", ids = { "General", "Usage", "Profiles" } },
-    { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead", "BuffTracker", "Frames", "Nameplates" } },
-    { title = "Utilities & System", ids = { "QoL", "Maps", "LFG", "Tooltip", "ClassQoL", "Graphics", "Debug", "GearSet", "OneBank", "Auction", "Guide", "SpellUpgrade", "Loot", "GuildProfessions" } },
+    { title = "HUD & Combat", ids = { "Threat", "XPRep", "Marks", "ItsDead", "Frames" } },
+    { title = "Utilities & System", ids = { "QoL", "Maps", "LFG", "Tooltip", "ClassQoL", "Graphics", "GearSet", "Commerce", "Guide", "Loot" } },
     { title = "Info", ids = { "About" } },
 }
 
@@ -1094,11 +1032,10 @@ local TITLE_BY_ID = {
     XPRep = "Tracker",
     Marks = "Marks Bar",
     ItsDead = "It's Dead",
-    BuffTracker = "Buff Tracker",
+    BuffTracker = "Tracker",
     Frames = "Frames",
-    Nameplates = "Plates",
+    Nameplates = "It's Dead",
     GearSet = "Gear Set",
-    Debug = "Debug",
     Usage = "Addon Usage",
     Graphics = "Max Graphics",
     QoL = "Quality of Life",
@@ -1106,14 +1043,13 @@ local TITLE_BY_ID = {
     LFG = "LFG",
     ClassQoL = "Class QoL",
     DruidMana = "Class QoL",
-    SpellUpgrade = "Spell Upgrade",
-    SpellRanks = "Spell Upgrade",
+    SpellUpgrade = "Tracker",
+    SpellRanks = "Tracker",
     Maps = "Maps",
     Guide = "Guide",
-    Auction = "Auction",
+    Commerce = "Commerce",
     Avoid = "Threat Meter",
     Loot = "Loot",
-    GuildProfessions = "Guild Professions",
     Quest = "Quality of Life",
     General = "General",
 }
@@ -1211,7 +1147,7 @@ function Lib:RegisterModule(spec)
     if spec.id == "Avoid" then
         spec.id = "Threat"
     end
-    if spec.id == "FlightMap" or spec.id == "LayerSwap" then
+    if spec.id == "Nameplates" or spec.id == "Plates" or spec.id == "FlightMap" or spec.id == "LayerSwap" then
         return nil
     end
     local entry = self:CatalogEntry(spec.id)
@@ -1428,9 +1364,39 @@ local function DeferSettingsOpen(key, fn)
     return true
 end
 
+local function ResolvePageRedirect(pageId, subTab)
+    if pageId == "Quest" or pageId == "QuestCollapser" then
+        return "QoL", subTab
+    elseif pageId == "SpellRanks" or pageId == "Spell Ranks" or pageId == "SpellUpgrade" or pageId == "Spell Upgrade" or pageId == "XiusSpellUpgrade" then
+        return "XPRep", "spellupgrade"
+    elseif pageId == "DruidMana" then
+        return "ClassQoL", subTab
+    elseif pageId == "Avoid" then
+        return "Threat", subTab or "avoid"
+    elseif pageId == "Chat" or pageId == "XiusChat" then
+        return "LFG", subTab or "chat"
+    elseif pageId == "OneBank" or pageId == "One Bank" or pageId == "XiusOneBank" then
+        return "Commerce", subTab or "onebank"
+    elseif pageId == "Auction" or pageId == "XiusAuction" then
+        return "Commerce", subTab or "auction"
+    elseif pageId == "GuildProfessions" or pageId == "Guild Professions" or pageId == "XiusGuildProfessions" then
+        return "Commerce", subTab or "guildprofessions"
+    elseif pageId == "Debug" or pageId == "XiusDebug" then
+        return "General", subTab or "debug"
+    elseif pageId == "GuideNav" or pageId == "Guide Nav" or pageId == "XiusGuide_Nav" then
+        return "Guide", subTab or "navigation"
+    elseif pageId == "BuffTracker" or pageId == "Buff Tracker" or pageId == "XiusBuffTracker" then
+        return "XPRep", "bufftracker"
+    elseif pageId == "Nameplates" or pageId == "Plates" or pageId == "XiusPlates" then
+        return "ItsDead", subTab or "plates"
+    end
+    return pageId, subTab
+end
+
 function Lib:Open(page, subTab)
-    DeferSettingsOpen("open:" .. tostring(page or "General") .. ":" .. tostring(subTab or ""), function()
-        Lib:OpenStandalone(page, subTab)
+    local targetPage, targetSub = ResolvePageRedirect(page, subTab)
+    DeferSettingsOpen("open:" .. tostring(targetPage or "General") .. ":" .. tostring(targetSub or ""), function()
+        Lib:OpenStandalone(targetPage, targetSub)
     end)
 end
 
@@ -1440,10 +1406,11 @@ end
 
 function Lib:Toggle(page, subTab)
     -- Closing while shown is always safe in combat; only opening is deferred.
+    local targetPage, targetSub = ResolvePageRedirect(page, subTab)
     self:CreateWindow()
-    local spec = page and self.modules and self.modules[page]
-    local sameSubTab = not subTab or not spec or spec.activeSubTab == subTab
-    if self.frame and self.frame:IsShown() and (not page or (self.page == page and sameSubTab)) and self.mode ~= "profiles" then
+    local spec = targetPage and self.modules and self.modules[targetPage]
+    local sameSubTab = not targetSub or not spec or spec.activeSubTab == targetSub
+    if self.frame and self.frame:IsShown() and (not targetPage or (self.page == targetPage and sameSubTab)) and self.mode ~= "profiles" then
         -- Direct Hide (not HideUIPanel): works in combat. SafeHideSettings is defined later.
         pcall(function()
             if self.CloseDropdownMenu then
@@ -1453,7 +1420,7 @@ function Lib:Toggle(page, subTab)
         pcall(self.frame.Hide, self.frame)
         return
     end
-    self:OpenModule(page, subTab)
+    self:OpenModule(targetPage, targetSub)
 end
 
 function Lib:DoResetModule(id)
@@ -3280,27 +3247,24 @@ end
 
 -- Global search aliases & static keywords for custom non-widget pages (Usage, Profiles, About)
 Lib.SEARCH_KEYWORDS = {
-    General = "general minimap reset window account gold mover grid snap alignment",
+    General = "general minimap reset window account gold mover grid snap alignment debug lua error taint bug",
     Profiles = "profiles global per-character switch active profile",
     About = "about author version twitch github xius core",
     Usage = "addon usage performance memory kb kb/s delta cpu ms collect garbage gc sort diagnostic profiler",
-    SpellUpgrade = "spell upgrade spell ranks downrank action bar rank",
-    ItsDead = "its dead it's dead lethal dot finisher execute nameplate",
-    BuffTracker = "buff tracker reminders missing raid class self pet consumable weapon poison oil flask food click glow",
+    ItsDead = "its dead it's dead lethal dot finisher execute plates nameplates plater health cast threat quest elite stacking",
     Frames = "frames unit raid party tank pet click cast heal hot buff debuff dispel aggro range test preset",
-    Nameplates = "plates nameplates plater health cast threat execute quest elite stacking",
-    XPRep = "xp rep experience rested reputation gold gph farm kill streak banner sound pvp tracker",
+    XPRep = "xp rep experience rested reputation gold gph farm kill streak banner sound pvp tracker buff buffs reminders missing raid class self pet consumable weapon poison oil flask food click glow campfire spell upgrade spell ranks downrank action bar rank",
     QoL = "quality of life qol loot vendor repair pvp afk quest chat summon minimap buttons collector tray",
     Threat = "threat meter aggro tank warning avoid hazard alert ground effect aoe cleave fire void sound flash warning tier",
     Marks = "marks bar raid target world marker",
     Graphics = "max graphics view distance lighting preset fps",
     GearSet = "gear set equipment trinket queue flyout",
     Maps = "map world continent dungeon raid route flight portal clouds town",
-    Debug = "debug lua error taint bug",
+    Commerce = "commerce one bank onebank bags sort offline auction house undercut post buy cancel scan guild professions recipes crafter sync search tradeskill roster",
+    Guide = "guide leveling solo group completionist navigation arrow route gps waypoints patrol pins",
     Loot = "loot roll softres reserve priority plus one trade timer raid leader master looter auto roll roster",
-    GuildProfessions = "guild professions recipes crafter sync search tradeskill roster",
     Tooltip = "tooltip gear rating ilvl talents guild rank border bars health power cursor",
-    LFG = "lfg group finder browse whispers invite distance dungeon players groups listing",
+    LFG = "lfg group finder browse whispers invite distance dungeon players groups listing chat messenger channels history drafts",
     ClassQoL = "class qol druid mana bar form cat bear boomkin five second rule fsr shapeshift hunter mage paladin priest rogue shaman warlock warrior",
 }
 
@@ -3319,7 +3283,7 @@ function Lib:EnsurePageBuilt(pageId)
         return nil
     end
     local spec = self.modules and self.modules[pageId]
-    if not spec or spec.noCache then
+    if not spec then
         return nil
     end
     if type(spec.subTabs) == "table" and #spec.subTabs > 0 then
@@ -4638,21 +4602,7 @@ function Lib:ShowPage(pageId, subTab)
     end
     self:CloseDropdownMenu()
     self.mode = "modules"
-    if pageId == "Quest" or pageId == "QuestCollapser" then
-        pageId = "QoL"
-    end
-    if pageId == "SpellRanks" then
-        pageId = "SpellUpgrade"
-    end
-    if pageId == "DruidMana" then
-        pageId = "ClassQoL"
-    end
-    if pageId == "Avoid" then
-        pageId = "Threat"
-        if not subTab then
-            subTab = "avoid"
-        end
-    end
+    pageId, subTab = ResolvePageRedirect(pageId, subTab)
     if not pageId or not (self:CatalogEntry(pageId) or self:IsModuleActive(pageId)) then
         pageId = "General"
     end

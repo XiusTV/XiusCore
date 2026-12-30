@@ -1463,6 +1463,139 @@ function S.ReadRatings()
     return defense, hitPct, expertisePct, defenseRating, hitRating, expertiseRating
 end
 
+-- Live hit percents for melee, ranged, and spell. Rating bonus plus talent/buff modifiers.
+-- Missing APIs fall back to the last successful read, then to 0.
+S._hitLive = S._hitLive or { melee = 0, ranged = 0, spell = 0, ok = false }
+
+function S.HitRatingPerPercent(kind)
+    local crMelee = S.RatingConst("CR_HIT_MELEE", { "HitMelee" }, 6)
+    local crRanged = S.RatingConst("CR_HIT_RANGED", { "HitRanged" }, 7)
+    local crSpell = S.RatingConst("CR_HIT_SPELL", { "HitSpell" }, 8)
+    local cr = crMelee
+    if kind == "ranged" then
+        cr = crRanged
+    elseif kind == "spell" then
+        cr = crSpell
+    end
+    if GetCombatRating and GetCombatRatingBonus then
+        local okR, rating = pcall(GetCombatRating, cr)
+        local okB, bonus = pcall(GetCombatRatingBonus, cr)
+        rating = okR and S.Num(rating) or nil
+        bonus = okB and S.Num(bonus) or nil
+        if rating and bonus and bonus > 0.05 and rating > 0 then
+            return rating / bonus
+        end
+    end
+    return 10
+end
+
+function S.ReadHitPercents()
+    local live = S._hitLive
+    local melee, ranged, spell = 0, 0, 0
+    local got = false
+    local crMelee = S.RatingConst("CR_HIT_MELEE", { "HitMelee" }, 6)
+    local crRanged = S.RatingConst("CR_HIT_RANGED", { "HitRanged" }, 7)
+    local crSpell = S.RatingConst("CR_HIT_SPELL", { "HitSpell" }, 8)
+
+    if GetHitModifier then
+        local ok, value = pcall(GetHitModifier)
+        local n = ok and S.Num(value) or nil
+        if n then
+            melee = melee + n
+            got = true
+        end
+    end
+    if GetRangedHitModifier then
+        local ok, value = pcall(GetRangedHitModifier)
+        local n = ok and S.Num(value) or nil
+        if n then
+            ranged = ranged + n
+            got = true
+        end
+    elseif GetHitModifier then
+        ranged = melee
+    end
+    if GetSpellHitModifier then
+        local ok, value = pcall(GetSpellHitModifier)
+        local n = ok and S.Num(value) or nil
+        if n then
+            spell = spell + n
+            got = true
+        end
+    end
+    if GetCombatRatingBonus then
+        local ok, bonus = pcall(GetCombatRatingBonus, crMelee)
+        local n = ok and S.Num(bonus) or nil
+        if n then
+            melee = melee + n
+            got = true
+        end
+        ok, bonus = pcall(GetCombatRatingBonus, crRanged)
+        n = ok and S.Num(bonus) or nil
+        if n then
+            ranged = ranged + n
+            got = true
+        end
+        ok, bonus = pcall(GetCombatRatingBonus, crSpell)
+        n = ok and S.Num(bonus) or nil
+        if n then
+            spell = spell + n
+            got = true
+        end
+    end
+    if got then
+        live.melee, live.ranged, live.spell, live.ok = melee, ranged, spell, true
+    end
+    return live.melee, live.ranged, live.spell, live.ok
+end
+
+function S.HitCapForRole(role)
+    if role == "caster" or role == "healer" then
+        return "spell", 16
+    end
+    if role == "hunter" then
+        return "ranged", 8
+    end
+    return "melee", 8
+end
+
+-- Portion of an item's hit that still counts, in the same units GetItemStats returned.
+-- livePct already includes the equipped piece. equippedAmount is removed so the
+-- comparison starts from hit without that slot.
+function S.UsefulHitAmount(itemAmount, equippedAmount, livePct, capPct, ratingPerPct)
+    itemAmount = S.Num(itemAmount) or 0
+    equippedAmount = S.Num(equippedAmount) or 0
+    livePct = S.Num(livePct) or 0
+    capPct = S.Num(capPct) or 8
+    ratingPerPct = S.Num(ratingPerPct) or 10
+    if ratingPerPct <= 0 then
+        ratingPerPct = 10
+    end
+    if itemAmount <= 0 then
+        return 0
+    end
+    local itemIsRating = itemAmount > 25
+    local eqIsRating = equippedAmount > 25
+    local itemPct = itemIsRating and (itemAmount / ratingPerPct) or itemAmount
+    local eqPct = eqIsRating and (equippedAmount / ratingPerPct) or equippedAmount
+    local base = livePct - eqPct
+    if base < 0 then
+        base = 0
+    end
+    local room = capPct - base
+    if room <= 0 then
+        return 0
+    end
+    local usefulPct = itemPct
+    if usefulPct > room then
+        usefulPct = room
+    end
+    if itemIsRating then
+        return usefulPct * ratingPerPct
+    end
+    return usefulPct
+end
+
 function S.ReadRetailSpec()
     local getter = C_SpecializationInfo and C_SpecializationInfo.GetSpecialization
     if type(getter) ~= "function" then
@@ -3930,6 +4063,14 @@ function S.MakeAuraCache()
         S.BindAuraUnits(state)
         pcall(state.frame.RegisterEvent, state.frame, "GROUP_ROSTER_UPDATE")
     end
+    local function DisableGroupAuras()
+        if not state.groupEnabled then
+            return
+        end
+        state.groupEnabled = false
+        pcall(state.frame.UnregisterEvent, state.frame, "GROUP_ROSTER_UPDATE")
+        S.BindAuraUnits(state)
+    end
     local function EnableNameplateAuras()
         if state.platesEnabled then
             return
@@ -3937,9 +4078,17 @@ function S.MakeAuraCache()
         state.platesEnabled = true
         S.BindAuraUnits(state)
     end
+    local function DisableNameplateAuras()
+        if not state.platesEnabled then
+            return
+        end
+        state.platesEnabled = false
+        S.BindAuraUnits(state)
+    end
     return {
         frame = state.frame,
         EnableGroupAuras = EnableGroupAuras,
+        DisableGroupAuras = DisableGroupAuras,
         HasPlayerAura = function(_, spellID, fallbackName)
             if state.playerDirty then
                 S.ScanPlayerAuras(state)
@@ -4065,6 +4214,9 @@ function S.MakeAuraCache()
         end,
         EnableNameplateAuras = function()
             EnableNameplateAuras()
+        end,
+        DisableNameplateAuras = function()
+            DisableNameplateAuras()
         end,
         Refresh = function(_, unit)
             if not unit or unit == "player" then
@@ -4507,6 +4659,22 @@ function XiusCore:GetMarketPrice(itemIDOrLink)
         return price
     end
     return nil
+end
+
+function XiusCore:ReadHitPercents()
+    return S.ReadHitPercents()
+end
+
+function XiusCore:HitCapForRole(role)
+    return S.HitCapForRole(role)
+end
+
+function XiusCore:HitRatingPerPercent(kind)
+    return S.HitRatingPerPercent(kind)
+end
+
+function XiusCore:UsefulHitAmount(itemAmount, equippedAmount, livePct, capPct, ratingPerPct)
+    return S.UsefulHitAmount(itemAmount, equippedAmount, livePct, capPct, ratingPerPct)
 end
 
 function XiusCore:GetVendorSellPrice(itemIDOrLink)

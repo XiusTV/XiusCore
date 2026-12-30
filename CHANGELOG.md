@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.10
+
+### Added
+- Optional Vendor Item Search on the Merchant window, with a Quality of Life toggle that applies immediately.
+- Built-in Debug module (error grabber and viewer) integrated into XiusCore.
+- Forever Game Settings module exposing hidden Forever CVars with original-value backup and restore-on-disable.
+- SoundFileID Muter with toggleable sound groups and custom ID list.
+- Auto-sell option to keep uncollected Forever transmog appearances.
+
 ## 1.5.9
 
 ### Added

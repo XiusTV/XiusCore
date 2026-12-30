@@ -495,8 +495,8 @@ local function EnsureTicker()
     if S.ticker or not S.lastAllowed or not Wanted() or not (C_Timer and C_Timer.NewTicker) then
         return
     end
-    -- 0.1s is enough for range/color; animation is separate OnUpdate throttle.
-    S.ticker = C_Timer.NewTicker(0.1, Evaluate)
+    -- 0.2s is enough for range/color; animation is separate OnUpdate throttle.
+    S.ticker = C_Timer.NewTicker(0.2, Evaluate)
 end
 
 Evaluate = function()

@@ -89,11 +89,54 @@ Lib:RegisterModule({
             end, function(value)
                 SetQoL("autoSellJunk", value)
             end, "Sells poor-quality items at vendors and prints the gold earned.")
+            api:AddCheckbox("Sell unused monster and cooking mats", function()
+                return Flag("sellUnusedMats", false)
+            end, function(value)
+                SetQoL("sellUnusedMats", value)
+            end, "Sells cloth, leather, meat, and herbs only when you do not have the profession that uses them.")
+            api:AddCheckbox("Sell other classes' reagents", function()
+                return Flag("sellOtherClassReagents", false)
+            end, function(value)
+                SetQoL("sellOtherClassReagents", value)
+            end, "Sells reagents your class cannot use.")
+            api:AddCheckbox("Sell unusable armor and weapons", function()
+                return Flag("sellUnusableGear", false)
+            end, function(value)
+                SetQoL("sellUnusableGear", value)
+            end, "Sells gray and white armor or weapons your class cannot equip.")
+            api:AddCheckbox("Sell outleveled food and potions", function()
+                return Flag("sellOutleveledConsumables", false)
+            end, function(value)
+                SetQoL("sellOutleveledConsumables", value)
+            end, "Sells consumables whose required level is at least 5 below yours.")
+            api:AddCheckbox("Sell outleveled white gear", function()
+                return Flag("sellOutleveledWhiteGear", false)
+            end, function(value)
+                SetQoL("sellOutleveledWhiteGear", value)
+            end, "Sells white gear whose required level is at least 5 below yours.")
+            api:AddCheckbox("Keep uncollected appearances", function()
+                return Flag("keepUncollectedAppearances", true)
+            end, function(value)
+                SetQoL("keepUncollectedAppearances", value)
+            end, "Never auto-sell armor or weapons whose Forever transmog appearance is not yet collected.")
+            if api.AddSlider then
+                api:AddSlider("Keep materials worth at least", 0, 100000, 1000, function()
+                    local db = QoLDB()
+                    return tonumber(db and db.sellValueThreshold) or 10000
+                end, function(value)
+                    SetQoL("sellValueThreshold", math.floor((tonumber(value) or 10000) + 0.5))
+                end, "Trade goods at or above this vendor or auction value in copper are never auto-sold. Default 10000 (1 gold).")
+            end
             api:AddCheckbox("Auto repair", function()
                 return Flag("autoRepair", false)
             end, function(value)
                 SetQoL("autoRepair", value)
             end, "Repairs at vendors and prints the cost.")
+            api:AddCheckbox("Vendor Item Search", function()
+                return Flag("vendorSearchEnabled", true)
+            end, function(value)
+                SetQoL("vendorSearchEnabled", value)
+            end, "Shows a live search box on the Merchant window to filter items across all vendor pages (and caches visited vendor stock for XiusMaps).")
             api:AddDropdown("Repair with", {
                 { value = "personal", text = "Personal gold" },
                 { value = "guild", text = "Guild bank, then personal gold" },
@@ -303,6 +346,39 @@ Lib:RegisterModule({
             end, function(value)
                 SetQoL("muteMountEmotes", value)
             end, "Hides mount and training emotes that mention you.")
+            local ft = _G.XiusCore and _G.XiusCore.ForeverTweaks
+            if ft then
+                api:AddSection("SoundFileID Muter")
+                for i = 1, #ft.SOUND_GROUPS do
+                    local grp = ft.SOUND_GROUPS[i]
+                    api:AddCheckbox(grp.label, function()
+                        return ft.GetSoundToggle(grp.key)
+                    end, function(value)
+                        ft.SetSoundToggle(grp.key, value)
+                    end, grp.tip)
+                end
+                if api.AddInput then
+                    api:AddInput("Custom muted SoundFileIDs", function()
+                        return ft.GetCustomSoundIDs()
+                    end, function(value)
+                        ft.SetCustomSoundIDs(value)
+                    end, "Comma- or space-separated WoW SoundFileIDs to mute via MuteSoundFile.")
+                end
+                api:AddSection("Forever Game Settings (Hidden CVars)")
+                for i = 1, #ft.CVAR_DEFS do
+                    local def = ft.CVAR_DEFS[i]
+                    api:AddCheckbox(def.label, function()
+                        return ft.GetCVarToggle(def.key)
+                    end, function(value)
+                        ft.SetCVarToggle(def.key, value)
+                    end, def.tip)
+                end
+                if api.AddButton then
+                    api:AddButton("Restore Original CVars", function()
+                        ft.RestoreAllCVars()
+                    end)
+                end
+            end
             api:AddCheckbox("Class-colored name backgrounds", function()
                 return Flag("classNameBg", false)
             end, function(value)
@@ -595,10 +671,23 @@ Lib:RegisterModule({
     order = 1,
     builtin = true,
     hidePageTitle = true,
+    activeSubTab = "general",
+    subTabs = {
+        { id = "general", text = "General", width = 96 },
+        { id = "movers", text = "Movers", width = 96 },
+        { id = "debug", text = "Debug", width = 96 },
+    },
     getDB = function()
         return GeneralDB()
     end,
-    onResetDefaults = function()
+    onResetDefaults = function(spec)
+        if spec and spec.activeSubTab == "debug" then
+            local dbg = XiusUI.modules and XiusUI.modules.Debug
+            if dbg and dbg.ResetDefaults then
+                dbg.ResetDefaults()
+            end
+            return
+        end
         local general = GeneralDB()
         general.showMinimap = true
         general.chat = true
@@ -634,8 +723,48 @@ Lib:RegisterModule({
             Lib:RefreshPage()
         end
     end,
-    buildContent = function(_, api)
+    buildContent = function(_, api, spec)
+        local subTab = (spec and spec.activeSubTab) or "general"
         local general = GeneralDB()
+
+        if subTab == "debug" then
+            local dbg = XiusUI.modules and XiusUI.modules.Debug
+            if dbg and dbg.BuildOptionsContent then
+                dbg.BuildOptionsContent(api)
+            else
+                api:AddNote("Debug module is still loading. Close this window and open it again.")
+            end
+            return
+        end
+
+        if subTab == "movers" then
+            api:AddSection("Frame Movers")
+            api:AddCheckbox("Show alignment grid when frames are unlocked", function()
+                return general.moverGrid ~= false
+            end, function(value)
+                if XiusUI and XiusUI.Movers and XiusUI.Movers.SetGridEnabled then
+                    XiusUI.Movers:SetGridEnabled(value)
+                else
+                    general.moverGrid = value and true or false
+                end
+            end, "Shows an alignment grid and center crosshair while frames are unlocked.")
+            api:AddCheckbox("Snap dragged frames (6px)", function()
+                return general.moverSnap ~= false
+            end, function(value)
+                if XiusUI and XiusUI.Movers and XiusUI.Movers.SetSnapEnabled then
+                    XiusUI.Movers:SetSnapEnabled(value)
+                else
+                    general.moverSnap = value and true or false
+                end
+            end, "Snaps dragged frames to screen center or nearby Xius frames within 6px.")
+            api:AddButton("Toggle Frame Lock", function()
+                if Lib.ToggleFramesUnlocked then
+                    Lib:ToggleFramesUnlocked()
+                end
+            end)
+            return
+        end
+
         api:AddSection("Minimap & Window")
         api:AddDropdown("UI Style", Lib.THEMES or {
             { value = "blizzard_modern", text = "Blizzard Modern" },
@@ -667,26 +796,6 @@ Lib:RegisterModule({
                 Lib:ResetWindow()
             end
         end)
-
-        api:AddSection("Frame Movers")
-        api:AddCheckbox("Show alignment grid when frames are unlocked", function()
-            return general.moverGrid ~= false
-        end, function(value)
-            if XiusUI and XiusUI.Movers and XiusUI.Movers.SetGridEnabled then
-                XiusUI.Movers:SetGridEnabled(value)
-            else
-                general.moverGrid = value and true or false
-            end
-        end, "Shows an alignment grid and center crosshair while frames are unlocked.")
-        api:AddCheckbox("Snap dragged frames (6px)", function()
-            return general.moverSnap ~= false
-        end, function(value)
-            if XiusUI and XiusUI.Movers and XiusUI.Movers.SetSnapEnabled then
-                XiusUI.Movers:SetSnapEnabled(value)
-            else
-                general.moverSnap = value and true or false
-            end
-        end, "Snaps dragged frames to screen center or nearby Xius frames within 6px.")
 
         local gold = XiusUI.modules and XiusUI.modules.AccountGold
         if gold and gold.GetDB then

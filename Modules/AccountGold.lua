@@ -2158,55 +2158,73 @@ end
 
 local moneyWatch = false
 
+function AG._OnTradeMoney()
+    OnLiveMoney("trade")
+end
+
+function AG._OnMailMoney()
+    OnLiveMoney("mail")
+end
+
+function AG._OnMerchantMoney()
+    OnLiveMoney("merchant")
+end
+
+function AG._OnBagMoney()
+    if not AG.worldReady then
+        return
+    end
+    if InCombatLockdown then
+        local ok, locked = pcall(InCombatLockdown)
+        if ok and locked then
+            AG._combatGoldDirty = true
+            return
+        end
+    end
+    Record(true, "hover")
+end
+
+function AG._OnGoldRegen()
+    if AG._combatGoldDirty and AG.worldReady then
+        AG._combatGoldDirty = nil
+        Record(true, "hover")
+    end
+end
+
 function AG:SyncEvents()
     local want = self:GetDB().enabled ~= false
-    if not moneyWatch then
-        moneyWatch = true
-        XiusUI:RegisterEvent("PLAYER_MONEY", OnMoney)
-        XiusUI:RegisterEvent("PLAYER_TRADE_MONEY", function()
-            OnLiveMoney("trade")
-        end)
-        XiusUI:RegisterEvent("MAIL_SHOW", function()
-            OnLiveMoney("mail")
-        end)
-        XiusUI:RegisterEvent("MAIL_CLOSED", function()
-            OnLiveMoney("mail")
-        end)
-        XiusUI:RegisterEvent("MERCHANT_CLOSED", function()
-            OnLiveMoney("merchant")
-        end)
-        XiusUI:RegisterEvent("BAG_UPDATE_DELAYED", function()
-            if not AG.worldReady then
-                return
-            end
-            if InCombatLockdown then
-                local ok, locked = pcall(InCombatLockdown)
-                if ok and locked then
-                    AG._combatGoldDirty = true
-                    return
-                end
-            end
-            Record(true, "hover")
-        end)
-        XiusUI:RegisterEvent("PLAYER_REGEN_ENABLED", function()
-            if AG._combatGoldDirty and AG.worldReady then
-                AG._combatGoldDirty = nil
-                Record(true, "hover")
-            end
-        end)
-    end
     if want then
+        if not moneyWatch then
+            moneyWatch = true
+            XiusUI:RegisterEvent("PLAYER_MONEY", OnMoney)
+            XiusUI:RegisterEvent("PLAYER_TRADE_MONEY", AG._OnTradeMoney)
+            XiusUI:RegisterEvent("MAIL_SHOW", AG._OnMailMoney)
+            XiusUI:RegisterEvent("MAIL_CLOSED", AG._OnMailMoney)
+            XiusUI:RegisterEvent("MERCHANT_CLOSED", AG._OnMerchantMoney)
+            XiusUI:RegisterEvent("BAG_UPDATE_DELAYED", AG._OnBagMoney)
+            XiusUI:RegisterEvent("PLAYER_REGEN_ENABLED", AG._OnGoldRegen)
+        end
         -- Never record from ADDON_LOADED or PLAYER_LOGIN. Gold is saved after
         -- PLAYER_ENTERING_WORLD, once the purse read is no longer the login 0.
         if AG.worldReady and AG.settled then
             Record(true, "pew")
         end
-    else
-        -- Stop recording and drop any Account Gold tip so Blizzard's default returns.
-        dirty = false
-        waiting = false
-        ClearAccountGoldTooltip()
+        return
     end
+    if moneyWatch then
+        moneyWatch = false
+        XiusUI:UnregisterEvent("PLAYER_MONEY", OnMoney)
+        XiusUI:UnregisterEvent("PLAYER_TRADE_MONEY", AG._OnTradeMoney)
+        XiusUI:UnregisterEvent("MAIL_SHOW", AG._OnMailMoney)
+        XiusUI:UnregisterEvent("MAIL_CLOSED", AG._OnMailMoney)
+        XiusUI:UnregisterEvent("MERCHANT_CLOSED", AG._OnMerchantMoney)
+        XiusUI:UnregisterEvent("BAG_UPDATE_DELAYED", AG._OnBagMoney)
+        XiusUI:UnregisterEvent("PLAYER_REGEN_ENABLED", AG._OnGoldRegen)
+    end
+    -- Stop recording and drop any Account Gold tip so Blizzard's default returns.
+    dirty = false
+    waiting = false
+    ClearAccountGoldTooltip()
 end
 
 local hookQueued = false
