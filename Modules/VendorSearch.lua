@@ -1,5 +1,9 @@
 local addonName, ns = ...
 
+local frameFlags = {
+    vendorSearchHooked = setmetatable({}, { __mode = "k" }),
+}
+
 --[[
     Vendor Item Search
     Optional Merchant window filter. Settings live in XiusCoreDB.qol.
@@ -510,10 +514,10 @@ local function OnMerchantUpdate()
 end
 
 local function HookPager(button, delta)
-    if not button or button._xiusVendorSearchHooked then
+    if not button or frameFlags.vendorSearchHooked[button] then
         return
     end
-    button._xiusVendorSearchHooked = true
+    frameFlags.vendorSearchHooked[button] = true
     button:HookScript("OnClick", function()
         if not State.Enabled() or QueryText() == "" or OnBuybackTab() then
             return

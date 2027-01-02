@@ -1,5 +1,11 @@
 local addonName, ns = ...
 
+local frameFlags = {
+    collectorVisHooked = setmetatable({}, { __mode = "k" }),
+    collectorLeaveHooked = setmetatable({}, { __mode = "k" }),
+    collectorHooked = setmetatable({}, { __mode = "k" }),
+}
+
 --[[
     Minimap button collector (Quality of Life).
     Gathers addon minimap icons into one movable X button.
@@ -41,15 +47,17 @@ local wipe = wipe or function(target)
     end
 end
 
-local FRAME_STRATA = "MEDIUM"
-local FRAME_LEVEL = 7
-local EDGE_SIZE = 16
-local EDGE_INSET = 4
-local MAIN_DEFAULT = 44
-local MAIN_MIN = 32
-local MAIN_MAX = 52
-local LOGO_SIZE = 18
-local BUTTON_SPACING = 0
+local Layout = {
+    FRAME_STRATA = "MEDIUM",
+    FRAME_LEVEL = 7,
+    EDGE_SIZE = 16,
+    EDGE_INSET = 4,
+    MAIN_DEFAULT = 44,
+    MAIN_MIN = 32,
+    MAIN_MAX = 52,
+    LOGO_SIZE = 18,
+    BUTTON_SPACING = 0,
+}
 
 local DIRECTIONS = {
     leftdown = true,
@@ -144,7 +152,7 @@ local started = false
 local collectQueued = false
 local combatQueued = false
 local firstTipShown = false
-local innerOffset = EDGE_INSET
+local innerOffset = Layout.EDGE_INSET
 local outerOffset = -2
 local draftName = ""
 
@@ -670,7 +678,7 @@ local function CollectButton(button)
     FreezeButton(button)
     CallOriginal(button, "SetParent", container)
     if button.SetFrameStrata then
-        pcall(button.SetFrameStrata, button, FRAME_STRATA)
+        pcall(button.SetFrameStrata, button, Layout.FRAME_STRATA)
     end
     if button.SetScript then
         pcall(button.SetScript, button, "OnDragStart", nil)
@@ -681,19 +689,19 @@ local function CollectButton(button)
     end
     CallOriginal(button, "SetScale", (cfg.buttonScale or 10) / 10)
     CallOriginal(button, "SetAlpha", 1)
-    if hooksecurefunc and not button._xiusCollectorVisHooked then
+    if hooksecurefunc and not frameFlags.collectorVisHooked[button] then
         if type(button.Show) == "function" then
             pcall(hooksecurefunc, button, "Show", VisibilityChanged)
         end
         if type(button.Hide) == "function" then
             pcall(hooksecurefunc, button, "Hide", VisibilityChanged)
         end
-        button._xiusCollectorVisHooked = true
+        frameFlags.collectorVisHooked[button] = true
     end
     HookAnimations(button)
-    if button.HookScript and not button._xiusCollectorLeaveHooked then
+    if button.HookScript and not frameFlags.collectorLeaveHooked[button] then
         pcall(button.HookScript, button, "OnLeave", CheckHover)
-        button._xiusCollectorLeaveHooked = true
+        frameFlags.collectorLeaveHooked[button] = true
     end
     insert(collected, button)
     local shown = false
@@ -809,10 +817,10 @@ local function MaxButtonSize(list)
         maxH = max(maxH, h)
     end
     if maxW <= 0 then
-        maxW = MAIN_MIN
+        maxW = Layout.MAIN_MIN
     end
     if maxH <= 0 then
-        maxH = MAIN_MIN
+        maxH = Layout.MAIN_MIN
     end
     return maxW, maxH
 end
@@ -820,14 +828,14 @@ end
 local function AreaSize(buttonDim, count)
     local size = innerOffset * 2 + buttonDim
     if count > 1 then
-        size = size + (count - 1) * (buttonDim + BUTTON_SPACING)
+        size = size + (count - 1) * (buttonDim + Layout.BUTTON_SPACING)
     end
     return size
 end
 
 local function EnforceMain(dimension)
-    if dimension < MAIN_MIN or dimension > MAIN_MAX then
-        return MAIN_DEFAULT
+    if dimension < Layout.MAIN_MIN or dimension > Layout.MAIN_MAX then
+        return Layout.MAIN_DEFAULT
     end
     return dimension
 end
@@ -837,7 +845,7 @@ local function IsVertical(direction)
 end
 
 local function ButtonOffset(buttonDim, index)
-    return (buttonDim + BUTTON_SPACING) * index + innerOffset + buttonDim / 2
+    return (buttonDim + Layout.BUTTON_SPACING) * index + innerOffset + buttonDim / 2
 end
 
 local function AnchorCollected(button, anchor, parentAnchor, x, y)
@@ -1114,8 +1122,8 @@ local function ApplyBackdrop(frame, bgR, bgG, bgB, bgA, borderR, borderG, border
         pcall(frame.SetBackdrop, frame, {
             bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            edgeSize = EDGE_SIZE,
-            insets = { left = EDGE_INSET, right = EDGE_INSET, top = EDGE_INSET, bottom = EDGE_INSET },
+            edgeSize = Layout.EDGE_SIZE,
+            insets = { left = Layout.EDGE_INSET, right = Layout.EDGE_INSET, top = Layout.EDGE_INSET, bottom = Layout.EDGE_INSET },
         })
         pcall(frame.SetBackdropColor, frame, bgR, bgG, bgB, bgA)
         pcall(frame.SetBackdropBorderColor, frame, borderR, borderG, borderB, borderA)
@@ -1131,7 +1139,7 @@ local function Accent()
 end
 
 local function ApplyDefaultSkin()
-    innerOffset = EDGE_INSET
+    innerOffset = Layout.EDGE_INSET
     outerOffset = -2
     local ar, ag, ab = Accent()
     ApplyBackdrop(mainButton, 0.06, 0.06, 0.08, 0.95, ar, ag, ab, 0.95)
@@ -1216,10 +1224,10 @@ end
 
 local function HookCompartment()
     local frame = CompartmentFrame()
-    if not frame or frame._xiusCollectorHooked then
+    if not frame or frameFlags.collectorHooked[frame] then
         return
     end
-    frame._xiusCollectorHooked = true
+    frameFlags.collectorHooked[frame] = true
     if frame.HookScript then
         frame:HookScript("OnShow", function(self)
             local cfg = MB:GetDB()
@@ -1237,21 +1245,21 @@ local function CreateFrames()
     created = true
     local template = BackdropTemplateMixin and "BackdropTemplate" or nil
     mainButton = CreateFrame("Button", "XiusMinimapCollectorButton", UIParent, template)
-    mainButton:SetFrameStrata(FRAME_STRATA)
-    mainButton:SetFrameLevel(FRAME_LEVEL)
-    mainButton:SetSize(MAIN_DEFAULT, MAIN_DEFAULT)
+    mainButton:SetFrameStrata(Layout.FRAME_STRATA)
+    mainButton:SetFrameLevel(Layout.FRAME_LEVEL)
+    mainButton:SetSize(Layout.MAIN_DEFAULT, Layout.MAIN_DEFAULT)
     mainButton:SetClampedToScreen(true)
     mainButton:RegisterForClicks("LeftButtonUp", "MiddleButtonUp")
     mainButton:EnableMouse(true)
     mainButton:Hide()
 
     container = CreateFrame("Frame", "XiusMinimapCollectorContainer", mainButton, template)
-    container:SetFrameLevel(FRAME_LEVEL)
+    container:SetFrameLevel(Layout.FRAME_LEVEL)
     container:Hide()
     container:SetScript("OnLeave", CheckHover)
 
     logo = mainButton:CreateTexture(nil, "ARTWORK")
-    logo:SetSize(LOGO_SIZE, LOGO_SIZE)
+    logo:SetSize(Layout.LOGO_SIZE, Layout.LOGO_SIZE)
     logo:SetPoint("CENTER", mainButton, "CENTER", 0, 0)
     logo:SetColorTexture(0, 0, 0, 0)
 
@@ -1303,6 +1311,13 @@ end
 function MB:IsActive()
     local cfg = self:GetDB()
     return cfg.enabled and true or false
+end
+
+function MB:ToggleDrawer()
+    if not self:IsActive() or not container or InFight() then
+        return false
+    end
+    ToggleButtons()
 end
 
 function MB:Apply()

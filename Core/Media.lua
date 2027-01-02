@@ -43,14 +43,20 @@ Media.DENSITY = {
 }
 
 function Media:GetTheme()
+    if _G.XiusCore and type(_G.XiusCore.GetActiveStyle) == "function" then
+        return _G.XiusCore:GetActiveStyle()
+    end
     local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
     if lib and lib.GetTheme then
         return lib:GetTheme()
     end
     local db = type(XiusCoreDB) == "table" and XiusCoreDB or nil
     local general = db and type(db.general) == "table" and db.general or nil
-    if general and general.uiTheme == "blizzard_classic" then
-        return "blizzard_classic"
+    if general and (general.uiTheme == "classic_2005" or general.uiTheme == "blizzard_classic") then
+        return "classic_2005"
+    end
+    if general and general.uiTheme == "modern_dark" then
+        return "modern_dark"
     end
     return "blizzard_modern"
 end

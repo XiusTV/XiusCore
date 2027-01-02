@@ -208,6 +208,7 @@ Data.defaults = {
     hideBlizzardPartyRaid = false,
     pvpAfkWarning = true,
     pvpAfkSound = false,
+    squareMinimap = false,
 }
 
 State.groupFramesPending = false
@@ -2490,6 +2491,9 @@ function H.ApplyObjectives()
     if not hide then
         State.objectivesHiddenByUs = false
     end
+    if _G.XiusCore and _G.XiusCore.QuestTimer and _G.XiusCore.QuestTimer.Refresh then
+        pcall(_G.XiusCore.QuestTimer.Refresh)
+    end
 end
 
 function H.ApplyGroupFrames()
@@ -3315,13 +3319,11 @@ function H.InstallChatUrlHooks()
         end)
     end
     if _G.ItemRefTooltip and type(_G.ItemRefTooltip.SetHyperlink) == "function" then
-        local origSetHyperlink = _G.ItemRefTooltip.SetHyperlink
-        _G.ItemRefTooltip.SetHyperlink = function(self, link, ...)
-            if type(link) == "string" and link:sub(1, 8) == "xiusUrl:" then
-                return
+        hooksecurefunc(_G.ItemRefTooltip, "SetHyperlink", function(self, link)
+            if type(link) == "string" and not H.Hidden(link) and link:sub(1, 8) == "xiusUrl:" then
+                pcall(self.Hide, self)
             end
-            return origSetHyperlink(self, link, ...)
-        end
+        end)
     end
 end
 
@@ -3653,6 +3655,9 @@ function QOL:Apply()
     end
     if self.ApplyChatHistory then
         self:ApplyChatHistory()
+    end
+    if _G.XiusCore and _G.XiusCore.SquareMinimap and _G.XiusCore.SquareMinimap.Apply then
+        pcall(_G.XiusCore.SquareMinimap.Apply)
     end
     if self.ApplyChatTools then
         self:ApplyChatTools()
@@ -4152,30 +4157,35 @@ function H.ItemFacts(itemID, link)
     local name, quality, reqLevel, equipLoc, price, classID, subClassID
     local query = link or itemID
     if C_Item and C_Item.GetItemInfo then
-        local ok, n, _, q, _, req, _, _, eq, _, _, vendor, cid, sid = pcall(C_Item.GetItemInfo, query)
+        local ok, n, _, q, _, req, _, _, _, eq, _, vendor, cid, sid = pcall(C_Item.GetItemInfo, query)
         if ok then
             name, quality, reqLevel, equipLoc, price, classID, subClassID = n, q, req, eq, vendor, cid, sid
         end
     end
-    if (not classID) and C_Item and C_Item.GetItemInfoInstant then
+    if H.Hidden(name) then
+        return nil
+    end
+    equipLoc = H.PlainString(equipLoc)
+    classID = H.PlainNumber(classID)
+    subClassID = H.PlainNumber(subClassID)
+    if not classID and C_Item and C_Item.GetItemInfoInstant then
         local ok, _, _, _, eq, _, cid, sid = pcall(C_Item.GetItemInfoInstant, query)
         if ok then
-            equipLoc = equipLoc or eq
-            classID = classID or cid
-            subClassID = subClassID or sid
+            equipLoc = equipLoc or H.PlainString(eq)
+            classID = H.PlainNumber(cid)
+            subClassID = subClassID or H.PlainNumber(sid)
         end
     end
-    return H.Hidden(name) and nil or name, H.PlainNumber(quality), H.PlainNumber(reqLevel) or 0,
-        (not H.Hidden(equipLoc)) and equipLoc or nil, H.PlainNumber(price) or 0,
-        H.PlainNumber(classID), H.PlainNumber(subClassID)
+    return name, H.PlainNumber(quality), H.PlainNumber(reqLevel) or 0,
+        equipLoc, H.PlainNumber(price) or 0, classID, subClassID
 end
 
 function H.QuestNeedsItem(itemID, name)
-    if C_Container and C_Container.GetContainerItemQuestInfo then
-        -- Caller may pass bag info separately. Name/id checks below still apply.
-    end
+    local cache = XiusUI and XiusUI.UseService and XiusUI:UseService("QuestCache")
+    local shared = cache and cache.FindItemObjective and not (cache.IsPending and cache:IsPending())
+    if shared and cache:FindItemObjective(itemID, name) then return true end
     local guide = _G.XiusGuide
-    if type(guide) == "table" and type(guide.ItemNeeded) == "function" then
+    if not shared and type(guide) == "table" and type(guide.ItemNeeded) == "function" then
         local ok, needed = pcall(guide.ItemNeeded, itemID, name)
         if ok and needed then
             return true
@@ -4185,6 +4195,7 @@ function H.QuestNeedsItem(itemID, name)
     if type(rxp) == "table" and type(rxp.activeItems) == "table" and itemID and rxp.activeItems[itemID] then
         return true
     end
+    if shared then return false end
     if name and C_QuestLog and C_QuestLog.GetQuestObjectives and C_QuestLog.GetNumQuestLogEntries then
         local okN, entries = pcall(C_QuestLog.GetNumQuestLogEntries)
         entries = okN and H.PlainNumber(entries) or 0
@@ -4246,44 +4257,47 @@ function H.IsProfessionTool(name, classID, subClassID)
     return false
 end
 
-function H.UncollectedLook(itemID, link)
+function H.IsUncollectedAppearance(itemID, link)
     local api = C_TransmogCollection
-    if type(api) ~= "table" then
+    local target = link or itemID
+    if type(api) ~= "table" or not target then
         return false
     end
     if api.PlayerHasTransmogByItemInfo then
-        local ok, has = pcall(api.PlayerHasTransmogByItemInfo, link or itemID)
-        if ok and has == false then
-            return true
-        end
-        if ok then
-            return false
+        local ok, has = pcall(api.PlayerHasTransmogByItemInfo, target)
+        if ok and not H.Hidden(has) and type(has) == "boolean" then
+            return not has
         end
     end
-    if api.GetItemInfo and api.PlayerHasTransmogItemModifiedAppearance then
-        local packed = { pcall(api.GetItemInfo, link or itemID) }
-        local sourceID = H.PlainNumber(packed[9])
-        if packed[1] and sourceID then
-            local okH, has = pcall(api.PlayerHasTransmogItemModifiedAppearance, sourceID)
-            if okH and has == false then
-                return true
+    if api.GetItemInfo then
+        local ok, _, sourceID = pcall(api.GetItemInfo, target)
+        sourceID = ok and H.PlainNumber(sourceID) or nil
+        if sourceID and api.GetSourceInfo then
+            local found, source = pcall(api.GetSourceInfo, sourceID)
+            if found and not H.Hidden(source) and type(source) == "table"
+                and not H.Hidden(source.isCollected) and type(source.isCollected) == "boolean" then
+                return not source.isCollected
             end
+        end
+        if sourceID and api.PlayerHasTransmogItemModifiedAppearance then
+            local found, has = pcall(api.PlayerHasTransmogItemModifiedAppearance, sourceID)
+            return found and not H.Hidden(has) and has == false
         end
     end
     return false
 end
 
-function H.MarketCopper(itemID, link, count)
-    local vendor = H.ItemSellPrice(itemID, link, count)
-    local market = vendor
+function H.MarketCopper(itemID, link, count, unitPrice)
+    count = H.PlainNumber(count) or 1
+    local vendor = unitPrice and unitPrice > 0 and unitPrice * count or H.ItemSellPrice(itemID, link, count)
     if XiusUI and XiusUI.GetMarketPrice then
         local ok, price = pcall(XiusUI.GetMarketPrice, XiusUI, link or itemID)
         price = ok and H.PlainNumber(price) or nil
-        if price and price > market then
-            market = price * (count or 1)
+        if price then
+            return max(vendor, price * count), vendor
         end
     end
-    return market, vendor
+    return vendor, vendor
 end
 
 function H.MustKeep(bag, slot, info, name, classID, subClassID, unitPrice)
@@ -4296,7 +4310,7 @@ function H.MustKeep(bag, slot, info, name, classID, subClassID, unitPrice)
     end
     if C_Container and C_Container.GetContainerItemQuestInfo then
         local ok, quest = pcall(C_Container.GetContainerItemQuestInfo, bag, slot)
-        if ok and type(quest) == "table" and not H.Hidden(quest) and (quest.isQuestItem or quest.questID) then
+        if ok and type(quest) == "table" and not H.Hidden(quest) and (not H.Hidden(quest.isQuestItem) and quest.isQuestItem or H.PlainNumber(quest.questID)) then
             return "Quest item"
         end
     end
@@ -4309,18 +4323,16 @@ function H.MustKeep(bag, slot, info, name, classID, subClassID, unitPrice)
     if H.IsProfessionTool(name, classID, subClassID) then
         return "Profession tool"
     end
-    if (classID == 2 or classID == 4) and H.UncollectedLook(itemID, info.hyperlink) then
+    local db = QOL:GetDB()
+    if db and db.keepUncollectedAppearances ~= false and (classID == 2 or classID == 4)
+        and H.IsUncollectedAppearance(itemID, info.hyperlink) then
         return "Uncollected appearance"
     end
-    local db = QOL:GetDB()
-    local threshold = db and H.PlainNumber(db.sellValueThreshold) or 10000
-    local count = H.PlainNumber(info.stackCount) or 1
-    local value = H.MarketCopper(itemID, info.hyperlink, count)
-    if classID == 7 and value >= threshold then
-        return "Above value threshold"
-    end
-    if unitPrice and (unitPrice * count) >= threshold and classID == 7 then
-        return "Above value threshold"
+    if classID == 7 then
+        local threshold = db and H.PlainNumber(db.sellValueThreshold) or 10000
+        if H.MarketCopper(itemID, info.hyperlink, info.stackCount, unitPrice) >= threshold then
+            return "Above value threshold"
+        end
     end
     return nil
 end
@@ -4383,35 +4395,6 @@ function H.ClutterKind(info, name, quality, reqLevel, equipLoc, classID, subClas
     return nil
 end
 
-function H.IsUncollectedAppearance(itemID, hyperlink)
-    local tc = _G.C_TransmogCollection
-    if not tc then
-        return false
-    end
-    local target = hyperlink or itemID
-    if not target then
-        return false
-    end
-    if type(tc.GetItemInfo) == "function" then
-        local ok, appearanceID, sourceID = pcall(tc.GetItemInfo, target)
-        if ok and appearanceID and not H.Hidden(appearanceID) then
-            if sourceID and not H.Hidden(sourceID) and type(tc.GetSourceInfo) == "function" then
-                local okS, sInfo = pcall(tc.GetSourceInfo, sourceID)
-                if okS and type(sInfo) == "table" and not H.Hidden(sInfo) and sInfo.isCollected ~= nil and not H.Hidden(sInfo.isCollected) then
-                    return not sInfo.isCollected
-                end
-            end
-            if type(tc.PlayerHasTransmogByItemInfo) == "function" then
-                local okH, has = pcall(tc.PlayerHasTransmogByItemInfo, target)
-                if okH and not H.Hidden(has) then
-                    return not has
-                end
-            end
-        end
-    end
-    return false
-end
-
 -- Returns true, stackSellPrice if the slot should be auto-sold.
 function H.CheckJunkSlot(bag, slot)
     if C_Container and C_Container.GetContainerItemInfo then
@@ -4419,19 +4402,15 @@ function H.CheckJunkSlot(bag, slot)
         if not ok or H.Hidden(info) or type(info) ~= "table" then
             return false, 0
         end
-        if H.Blocked(info.isLocked) or H.Blocked(info.hasNoValue) then
+        if H.Blocked(info.isLocked) or H.Blocked(info.hasNoValue) or H.Hidden(info.itemID)
+            or H.Hidden(info.hyperlink) or H.Hidden(info.stackCount) or H.Hidden(info.quality) or H.Hidden(info.hasLoot) then
             return false, 0
         end
         local name, quality, reqLevel, equipLoc, unitPrice, classID, subClassID = H.ItemFacts(info.itemID, info.hyperlink)
-        if H.MustKeep(bag, slot, info, name, classID, subClassID, unitPrice) then
+        if not name or not classID or H.MustKeep(bag, slot, info, name, classID, subClassID, unitPrice) then
             return false, 0
         end
         local db = QOL:GetDB()
-        if db and db.keepUncollectedAppearances ~= false and (classID == 2 or classID == 4) then
-            if H.IsUncollectedAppearance(info.itemID, info.hyperlink) then
-                return false, 0
-            end
-        end
         local grey = db and db.autoSellJunk and H.IsPoorQuality(info.quality or quality)
         local clutter = H.ClutterKind(info, name, quality or info.quality, reqLevel, equipLoc, classID, subClassID)
         if not grey and not clutter then
@@ -4930,31 +4909,52 @@ H.SyncLootEvents()
 
 if XiusUI and XiusUI.AddItemTooltipHandler then
     XiusUI:AddItemTooltipHandler("XiusAutoSell", 40, function(tooltip, data)
-        if not tooltip or type(data) ~= "table" then
+        if H.Hidden(tooltip) or not tooltip or H.Hidden(data) or type(data) ~= "table" then
             return
         end
+        if not (H.OptionOn("autoSellJunk") or H.OptionOn("sellUnusedMats") or H.OptionOn("sellOtherClassReagents")
+        or H.OptionOn("sellUnusableGear") or H.OptionOn("sellOutleveledConsumables") or H.OptionOn("sellOutleveledWhiteGear")) then return end
         local link = data.hyperlink
         if type(link) ~= "string" or H.Hidden(link) then
             return
         end
         local bag, slot = data.bag, data.slot
+        if H.Hidden(bag) or H.Hidden(slot) then return end
         if type(bag) ~= "number" or type(slot) ~= "number" then
-            local lastBag = H.BagSlotCount()
-            for b = 0, lastBag do
-                local slots = H.ContainerSlots(b)
-                for s = 1, slots do
-                    local bagLink = C_Container and C_Container.GetContainerItemLink and C_Container.GetContainerItemLink(b, s)
-                    if bagLink == link then
-                        bag, slot = b, s
+            local id = tonumber(link:match("item:(%d+)") or "")
+            if not id then return end
+            local inv = XiusUI.UseService and XiusUI:UseService("InventoryCache")
+            if inv and inv.Find then
+                local rows = inv:Find(id)
+                if not rows then return end
+                for i = 1, #rows do
+                    local row = rows[i]
+                    if row.where == "bag" and row.link == link then
+                        bag, slot = row.bag, row.slot
                         break
                     end
                 end
-                if type(bag) == "number" and type(slot) == "number" then
-                    break
+                if not bag then return end
+            else
+                local lastBag = H.BagSlotCount()
+                for b = 0, lastBag do
+                    local slots = H.ContainerSlots(b)
+                    for s = 1, slots do
+                        local bagLink = C_Container and C_Container.GetContainerItemLink and C_Container.GetContainerItemLink(b, s)
+                        if not H.Hidden(bagLink) and bagLink == link then
+                            bag, slot = b, s
+                            break
+                        end
+                    end
+                    if type(bag) == "number" and type(slot) == "number" then
+                        break
+                    end
                 end
             end
         end
         if type(bag) == "number" and type(slot) == "number" then
+            local current = C_Container and C_Container.GetContainerItemLink and C_Container.GetContainerItemLink(bag, slot)
+            if H.Hidden(current) or current ~= link then return end
             local sell = H.CheckJunkSlot(bag, slot)
             if sell then
                 tooltip:AddLine("Auto-sell: flagged for the next vendor visit", 0.85, 0.72, 0.35)

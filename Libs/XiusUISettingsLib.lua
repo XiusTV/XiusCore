@@ -58,14 +58,15 @@ Lib.framesUnlocked = Lib.framesUnlocked and true or false
 
 local GOLD = { 1, 209 / 255, 0, 1 }
 local CLASSIC_BORDER = { 0.86, 0.72, 0.34, 0.95 }
-local MODERN_WINDOW_BORDER = { 0.29, 0.29, 0.31, 0.95 } -- Neutral dark-slate metallic (#4A4A50)
-local MUTED = { 0.50, 0.50, 0.50, 1 }
+local MODERN_WINDOW_BORDER = { 0.651, 0.545, 0.294, 0.95 } -- Warm metallic bronze (#A68B4B)
+local MUTED = { 0.560, 0.525, 0.470, 1 }
 Lib.GOLD = GOLD
 Lib.CLASSIC_BORDER = CLASSIC_BORDER
 Lib.CHARCOAL = { 0.07, 0.06, 0.06, 0.84 }
 Lib.THEMES = {
     { value = "blizzard_modern", text = "Blizzard Modern" },
-    { value = "blizzard_classic", text = "Blizzard Classic" },
+    { value = "classic_2005", text = "Classic 2005" },
+    { value = "modern_dark", text = "Modern Dark" },
 }
 Lib.themeCallbacks = Lib.themeCallbacks or {}
 Lib._themedFrames = Lib._themedFrames or setmetatable({}, { __mode = "k" })
@@ -110,8 +111,11 @@ function Lib:GetPixelSize(frame)
 end
 
 function Lib:NormalizeTheme(value)
-    if value == "blizzard_classic" then
-        return "blizzard_classic"
+    if value == "classic_2005" or value == "blizzard_classic" or value == "classic" then
+        return "classic_2005"
+    end
+    if value == "modern_dark" or value == "dark" or value == "minimal_dark" then
+        return "modern_dark"
     end
     return "blizzard_modern"
 end
@@ -128,12 +132,20 @@ function Lib:GetTheme()
 end
 
 function Lib:IsClassicTheme()
-    return self:GetTheme() == "blizzard_classic"
+    return self:GetTheme() == "classic_2005"
+end
+
+function Lib:IsDarkTheme()
+    return self:GetTheme() == "modern_dark"
 end
 
 function Lib:GetThemeAccent()
-    if self:IsClassicTheme() then
+    local t = self:GetTheme()
+    if t == "classic_2005" then
         return CLASSIC_BORDER[1], CLASSIC_BORDER[2], CLASSIC_BORDER[3]
+    end
+    if t == "modern_dark" then
+        return 0.165, 0.180, 0.216 -- #2A2E37 crisp 1px border
     end
     return MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3]
 end
@@ -334,12 +346,19 @@ function Lib:ApplyFrameTheme(frame, role, opts)
         return true
     end
 
-    -- Blizzard Modern: flat dark-slate translucent surface + pixel-aligned 1px neutral metallic border (#4A4A50)
+    -- Blizzard Modern / Modern Dark: consume centralized XiusCore theme tokens
     SetClassicHeaderRibbon(frame, false)
     local px = self:GetPixelSize(frame)
+    local tok = (_G.XiusCore and type(_G.XiusCore.GetThemeTokens) == "function") and _G.XiusCore:GetThemeTokens() or nil
+    local bgR = tok and (normRole == "inset" and tok.insetR or (normRole == "dialog" and tok.bgR or tok.panelR)) or 0.055
+    local bgG = tok and (normRole == "inset" and tok.insetG or (normRole == "dialog" and tok.bgG or tok.panelG)) or 0.047
+    local bgB = tok and (normRole == "inset" and tok.insetB or (normRole == "dialog" and tok.bgB or tok.panelB)) or 0.039
+    if not classBorder and tok then
+        br, bg, bb = tok.borderR, tok.borderG, tok.borderB
+    end
     local fillA = alphaOverride
-        or (normRole == "inset" and 0.62 or ((normRole == "dialog" or normRole == "panel") and 0.84 or 0.80))
-    local borderA = normRole == "inset" and 0.65 or MODERN_WINDOW_BORDER[4]
+        or (normRole == "inset" and (tok and tok.insetA or 0.84) or ((normRole == "dialog" or normRole == "panel") and (tok and tok.bgA or 0.92) or (tok and tok.hudA or 0.84)))
+    local borderA = normRole == "inset" and 0.75 or (tok and tok.borderA or 0.95)
 
     if canBd then
         self:GuardBackdrop(frame)
@@ -349,19 +368,19 @@ function Lib:ApplyFrameTheme(frame, role, opts)
             tile = false,
             insets = { left = 0, right = 0, top = 0, bottom = 0 },
         })
-        frame:SetBackdropColor(0.06, 0.06, 0.08, fillA)
+        frame:SetBackdropColor(bgR, bgG, bgB, fillA)
         if frame._xiusModernBg then
             frame._xiusModernBg:Hide()
         end
     else
-        local bg = frame._xiusModernBg
-        if not bg then
-            bg = frame:CreateTexture(nil, "BACKGROUND", nil, -7)
-            bg:SetAllPoints()
-            frame._xiusModernBg = bg
+        local bgTex = frame._xiusModernBg
+        if not bgTex then
+            bgTex = frame:CreateTexture(nil, "BACKGROUND", nil, -7)
+            bgTex:SetAllPoints()
+            frame._xiusModernBg = bgTex
         end
-        ThemePaintTex(bg, 0.06, 0.06, 0.08, fillA)
-        bg:Show()
+        ThemePaintTex(bgTex, bgR, bgG, bgB, fillA)
+        bgTex:Show()
     end
 
     SetModernEdgesVisible(frame, true, br, bg, bb, borderA, px)
@@ -416,6 +435,9 @@ function Lib:ApplyDividerTheme(tex)
         tex:SetTexture("Interface\\Common\\UI-TooltipDivider-Transparent")
         tex:SetHeight(8)
         tex:SetVertexColor(1.0, 0.88, 0.55, 0.85)
+    elseif self:IsDarkTheme() then
+        ThemePaintTex(tex, 0.133, 0.149, 0.180, 0.90) -- #22262E crisp 1px inner divider
+        tex:SetHeight(1)
     else
         ThemePaintTex(tex, MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3], 0.55)
         tex:SetHeight(1)
@@ -464,19 +486,20 @@ function Lib:ApplyWindowTheme()
         return
     end
     local classic = self:IsClassicTheme()
+    local dark = self:IsDarkTheme()
     local px = self:GetPixelSize(frame)
 
     if frame._xiusWindowBg then
         local bg = frame._xiusWindowBg
         if classic then
-            bg:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Background")
-            bg:SetVertexColor(0.95, 0.92, 0.88, 0.96)
-        elseif bg.SetGradient and CreateColor then
-            bg:SetTexture("Interface\\Buttons\\WHITE8X8")
-            bg:SetVertexColor(1, 1, 1, 1)
-            pcall(bg.SetGradient, bg, "VERTICAL", CreateColor(0.05, 0.04, 0.04, 0.95), CreateColor(0.09, 0.08, 0.07, 0.92))
+            bg:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Background-Dark")
+            bg:SetVertexColor(0.95, 0.92, 0.88, 0.94)
+        elseif dark then
+            -- Modern Dark: matte #101114 @ 0.95
+            ThemePaintTex(bg, 0.063, 0.067, 0.078, 0.95)
         else
-            ThemePaintTex(bg, 0.06, 0.06, 0.08, 0.94)
+            -- Blizzard Modern: warm obsidian backdrop (#0E0C0A @ 0.92)
+            ThemePaintTex(bg, 0.055, 0.047, 0.039, 0.92)
         end
     end
 
@@ -521,11 +544,21 @@ function Lib:ApplyWindowTheme()
             frame._xiusClassicBorder:Hide()
         end
         self:PlaceWindowTitle()
-        local nr, ng, nb, na = MODERN_WINDOW_BORDER[1], MODERN_WINDOW_BORDER[2], MODERN_WINDOW_BORDER[3], MODERN_WINDOW_BORDER[4]
+        local nr, ng, nb = self:GetThemeAccent()
+        local na = 0.95
         if frame._xiusNativeChrome then
-            -- SettingsFrameTemplate already draws a crisp metallic NineSlice border;
-            -- avoid stacking a second outer 1px line around it.
-            SetModernEdgesVisible(frame, false)
+            -- Modern Dark removes all Blizzard NineSlice bronze/metal chrome and uses 1px #2A2E37 edges.
+            if dark then
+                if frame.NineSlice and frame.NineSlice.Hide then
+                    pcall(frame.NineSlice.Hide, frame.NineSlice)
+                end
+                SetModernEdgesVisible(frame, true, nr, ng, nb, 1, px)
+            else
+                if frame.NineSlice and frame.NineSlice.Show then
+                    pcall(frame.NineSlice.Show, frame.NineSlice)
+                end
+                SetModernEdgesVisible(frame, false)
+            end
         else
             SetModernEdgesVisible(frame, true, nr, ng, nb, na, px)
             if frame.SetBackdropBorderColor then
@@ -533,8 +566,26 @@ function Lib:ApplyWindowTheme()
             end
         end
         if frame._xiusTitleAccent then
-            ThemePaintTex(frame._xiusTitleAccent, nr, ng, nb, 0.85)
+            if dark then
+                ThemePaintTex(frame._xiusTitleAccent, 0.165, 0.180, 0.216, 0.95) -- #2A2E37 neutral charcoal-slate
+            else
+                ThemePaintTex(frame._xiusTitleAccent, nr, ng, nb, 0.85)
+            end
             frame._xiusTitleAccent:Show()
+        end
+        if frame._xiusHeaderLine then
+            if dark then
+                ThemePaintTex(frame._xiusHeaderLine, 0.133, 0.149, 0.180, 0.92) -- #22262E
+            else
+                ThemePaintTex(frame._xiusHeaderLine, 0.45, 0.35, 0.16, 0.85)
+            end
+        end
+        if self.sideDivider then
+            if dark then
+                ThemePaintTex(self.sideDivider, 0.133, 0.149, 0.180, 0.92) -- #22262E
+            else
+                ThemePaintTex(self.sideDivider, 0.45, 0.36, 0.18, 0.65)
+            end
         end
         if frame._xiusTrimTop then
             frame._xiusTrimTop:Hide()
@@ -545,11 +596,129 @@ function Lib:ApplyWindowTheme()
     end
 
     if self.sideButtons then
+        local mr, mg, mb = GOLD[1], GOLD[2], GOLD[3]
+        if dark then
+            mr, mg, mb = 0.294, 0.537, 0.780 -- #4B89C7 muted slate-blue indicator bar
+        end
         for _, tab in pairs(self.sideButtons) do
             if tab and tab.mark then
-                ThemePaintTex(tab.mark, GOLD[1], GOLD[2], GOLD[3], 1)
+                if tab.mark.SetWidth then
+                    pcall(tab.mark.SetWidth, tab.mark, 2)
+                end
+                ThemePaintTex(tab.mark, mr, mg, mb, 1)
             end
         end
+    end
+
+    -- Skin XiusCoreClose button cleanly for Modern Dark (matte slate #1E222A + #323845 border + #DCE2EC x)
+    local closeBtn = frame.XiusCoreClose
+    if closeBtn then
+        local normTex = closeBtn.GetNormalTexture and closeBtn:GetNormalTexture()
+        local pushTex = closeBtn.GetPushedTexture and closeBtn:GetPushedTexture()
+        if dark then
+            if normTex and normTex.SetAlpha then pcall(normTex.SetAlpha, normTex, 0) end
+            if pushTex and pushTex.SetAlpha then pcall(pushTex.SetAlpha, pushTex, 0) end
+            if not closeBtn._xiusDarkBg then
+                local bg = closeBtn:CreateTexture(nil, "BACKGROUND")
+                bg:SetAllPoints()
+                ThemePaintTex(bg, 0.118, 0.133, 0.165, 0.96) -- #1E222A
+                closeBtn._xiusDarkBg = bg
+                local xfs = closeBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                xfs:SetPoint("CENTER", closeBtn, "CENTER", 0, 1)
+                xfs:SetText("x")
+                xfs:SetTextColor(0.863, 0.886, 0.925, 1) -- #DCE2EC
+                closeBtn._xiusDarkX = xfs
+            end
+            closeBtn._xiusDarkBg:Show()
+            closeBtn._xiusDarkX:Show()
+            SetModernEdgesVisible(closeBtn, true, 0.196, 0.220, 0.271, 1, px) -- #323845
+        else
+            if normTex and normTex.SetAlpha then pcall(normTex.SetAlpha, normTex, 1) end
+            if pushTex and pushTex.SetAlpha then pcall(pushTex.SetAlpha, pushTex, 1) end
+            if closeBtn._xiusDarkBg then closeBtn._xiusDarkBg:Hide() end
+            if closeBtn._xiusDarkX then closeBtn._xiusDarkX:Hide() end
+            SetModernEdgesVisible(closeBtn, false)
+        end
+    end
+
+    -- Update sub-tab active edges & bar (cool slate-blue #4B89C7 in Modern Dark, gold in Blizzard/Classic)
+    if self.subTabBar and self.subTabBar.buttons then
+        for i = 1, #self.subTabBar.buttons do
+            local sb = self.subTabBar.buttons[i]
+            if sb then
+                if sb.edges then
+                    for e = 1, #sb.edges do
+                        if dark then
+                            sb.edges[e]:SetAlpha(0)
+                        else
+                            sb.edges[e]:SetAlpha(1)
+                            ThemePaintTex(sb.edges[e], GOLD[1], GOLD[2], GOLD[3], 0.9)
+                        end
+                    end
+                end
+                if sb.mark then
+                    if dark then
+                        ThemePaintTex(sb.mark, 0.294, 0.537, 0.780, 1) -- #4B89C7
+                    else
+                        ThemePaintTex(sb.mark, GOLD[1], GOLD[2], GOLD[3], 1)
+                    end
+                end
+                if sb.UpdateVisual then
+                    pcall(sb.UpdateVisual, sb)
+                end
+            end
+        end
+    end
+
+    -- Re-skin all live XiusCore window headers, UIPanelButtonTemplate buttons, checkmarks, and dropdown chevrons
+    local core = _G.XiusCore
+    if type(core) == "table" and type(core.ApplyHeaderFont) == "function" and self.pageTitle then
+        core:ApplyHeaderFont(self.pageTitle)
+    end
+    if type(core) == "table" and type(core.ApplyButtonStyle) == "function" then
+        local function SkinTree(node, depth)
+            if not node or (depth or 0) > 6 or type(node.GetChildren) ~= "function" then
+                return
+            end
+            local okC, children = pcall(function() return { node:GetChildren() } end)
+            if not okC or type(children) ~= "table" then
+                return
+            end
+            for i = 1, #children do
+                local ch = children[i]
+                if type(ch) == "table" and type(ch.GetObjectType) == "function" then
+                    local okT, otype = pcall(ch.GetObjectType, ch)
+                    if okT and otype == "Button" and ch.Left and ch.Middle and ch.Right then
+                        core:ApplyButtonStyle(ch, "default")
+                    elseif okT and otype == "CheckButton" and type(ch.GetCheckedTexture) == "function" then
+                        local okK, chk = pcall(ch.GetCheckedTexture, ch)
+                        if okK and type(chk) == "table" then
+                            if chk.SetDesaturated then pcall(chk.SetDesaturated, chk, dark) end
+                            if chk.SetVertexColor then
+                                if dark then
+                                    pcall(chk.SetVertexColor, chk, 0.294, 0.537, 0.780, 1) -- #4B89C7
+                                else
+                                    pcall(chk.SetVertexColor, chk, 1, 1, 1, 1)
+                                end
+                            end
+                        end
+                    end
+                    if ch._xiusChevron then
+                        local chev = ch._xiusChevron
+                        if chev.SetDesaturated then pcall(chev.SetDesaturated, chev, dark) end
+                        if chev.SetVertexColor then
+                            if dark then
+                                pcall(chev.SetVertexColor, chev, 0.863, 0.886, 0.925, 0.95) -- #DCE2EC
+                            else
+                                pcall(chev.SetVertexColor, chev, 1, 1, 1, 1)
+                            end
+                        end
+                    end
+                end
+                SkinTree(ch, (depth or 0) + 1)
+            end
+        end
+        SkinTree(frame, 0)
     end
 end
 
@@ -585,6 +754,10 @@ function Lib:SetTheme(theme)
     end
     for _, fn in pairs(self.themeCallbacks) do
         pcall(fn, norm)
+    end
+    local core = _G.XiusCore
+    if type(core) == "table" and type(core.Theme) == "table" and type(core.Theme.NotifyChanged) == "function" then
+        core.Theme.NotifyChanged(norm)
     end
     if self.ApplySearch then
         pcall(self.ApplySearch, self)
@@ -1147,7 +1320,7 @@ function Lib:RegisterModule(spec)
     if spec.id == "Avoid" then
         spec.id = "Threat"
     end
-    if spec.id == "Nameplates" or spec.id == "Plates" or spec.id == "FlightMap" or spec.id == "LayerSwap" then
+    if spec.id == "Nameplates" or spec.id == "Plates" or spec.id == "FlightMap" then
         return nil
     end
     local entry = self:CatalogEntry(spec.id)
@@ -1516,6 +1689,7 @@ local function InstallCombatSafeClose(frame)
     end
     local natives = {
         frame.CloseButton,
+        frame.ClosePanelButton,
         frame.Close,
         frame.CloseButtonNineSlice and frame.CloseButtonNineSlice.Button,
     }
@@ -2088,9 +2262,13 @@ local function WidgetAPI(parent)
         if font then
             fs:SetFont(font, 11.5, flags or "")
         end
-        fs:SetTextColor(1.0, 0.82, 0.0)
-        if fs.SetShadowColor then pcall(fs.SetShadowColor, fs, 0, 0, 0, 1) end
-        if fs.SetShadowOffset then pcall(fs.SetShadowOffset, fs, 1, -1) end
+        if _G.XiusCore and type(_G.XiusCore.ApplyHeaderFont) == "function" then
+            _G.XiusCore:ApplyHeaderFont(fs)
+        else
+            fs:SetTextColor(1.0, 0.82, 0.0)
+            if fs.SetShadowColor then pcall(fs.SetShadowColor, fs, 0, 0, 0, 1) end
+            if fs.SetShadowOffset then pcall(fs.SetShadowOffset, fs, 1, -1) end
+        end
         row.sectionFS = fs
         local line = row:CreateTexture(nil, "ARTWORK")
         line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 14, 1)
@@ -2173,6 +2351,13 @@ local function WidgetAPI(parent)
         box:SetSize(22, 22)
         if box.Text then
             box.Text:Hide()
+        end
+        if Lib:IsDarkTheme() and type(box.GetCheckedTexture) == "function" then
+            local okK, chk = pcall(box.GetCheckedTexture, box)
+            if okK and type(chk) == "table" then
+                if chk.SetDesaturated then pcall(chk.SetDesaturated, chk, true) end
+                if chk.SetVertexColor then pcall(chk.SetVertexColor, chk, 0.294, 0.537, 0.780, 1) end
+            end
         end
         row.checkButton = box
 
@@ -2263,22 +2448,33 @@ local function WidgetAPI(parent)
         chevron:SetSize(18, 18)
         chevron:SetPoint("RIGHT", button, "RIGHT", -3, 0)
         chevron:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
+        button._xiusChevron = chevron
+        if Lib:IsDarkTheme() then
+            if chevron.SetDesaturated then pcall(chevron.SetDesaturated, chevron, true) end
+            if chevron.SetVertexColor then pcall(chevron.SetVertexColor, chevron, 0.863, 0.886, 0.925, 0.95) end
+        end
         local chevronHl = button:CreateTexture(nil, "HIGHLIGHT")
         chevronHl:SetAllPoints(chevron)
         chevronHl:SetTexture("Interface\\Buttons\\UI-Common-MouseHilight")
         chevronHl:SetBlendMode("ADD")
+        local function SelectedValue()
+            if get then return get() end
+        end
+        local function EntryText(entry)
+            return entry.text or entry.label or tostring(entry.value)
+        end
         local function Caption(value)
             if type(items) == "table" then
                 for i = 1, #items do
                     if items[i].value == value then
-                        return items[i].text or tostring(value)
+                        return EntryText(items[i])
                     end
                 end
             end
-            return tostring(value or "")
+            return value ~= nil and tostring(value) or ""
         end
         function row:Refresh()
-            caption:SetText(Caption(get and get() or nil))
+            caption:SetText(Caption(SelectedValue()))
             local dis = EvalDisabled(opts)
             row:SetAlpha(dis and 0.45 or 1)
             if button.SetEnabled then
@@ -2310,9 +2506,6 @@ local function WidgetAPI(parent)
                 Lib:GuardBackdrop(menu)
                 Lib:ApplyDarkBackdrop(menu, false)
                 menu:EnableMouseWheel(true)
-                menu:SetScript("OnMouseWheel", function()
-                    Lib:CloseDropdownMenu()
-                end)
                 menu:SetScript("OnHide", function(self)
                     if Lib.menu == self then
                         Lib.menu = nil
@@ -2327,70 +2520,105 @@ local function WidgetAPI(parent)
             end
             menu:SetFrameLevel((button:GetFrameLevel() or 1) + 50)
             local count = type(items) == "table" and #items or 0
-            menu:SetSize(220, max(28, count * 22 + 8))
+            local limit = type(opts) == "table" and opts.maxVisible or count
+            local visible = math.min(count, limit)
+            local lastOffset = count - visible
+            local offset = 0
+            local selected = SelectedValue()
+            if lastOffset > 0 then
+                for i = 1, count do
+                    if items[i].value == selected then
+                        offset = math.min(i - 1, lastOffset)
+                        break
+                    end
+                end
+                if not menu.scrollHint then
+                    local hint = menu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+                    hint:SetPoint("BOTTOM", menu, "BOTTOM", 0, 7)
+                    menu.scrollHint = hint
+                end
+                menu.scrollHint:Show()
+            elseif menu.scrollHint then
+                menu.scrollHint:Hide()
+            end
+            menu:SetSize(220, max(28, visible * 22 + (lastOffset > 0 and 24 or 8)))
             menu:ClearAllPoints()
             menu:SetPoint("TOPRIGHT", button, "BOTTOMRIGHT", 0, -2)
             local choices = menu.choices
-            for i = count + 1, #choices do
+            for i = visible + 1, #choices do
                 choices[i]:Hide()
             end
-            local selected = get and get() or nil
-            for i = 1, count do
-                local item = items and items[i]
-                if item then
-                local chosen = item.value == selected
-                local choice = choices[i]
-                if not choice then
-                    choice = CreateFrame("Button", nil, menu)
-                    choice:SetSize(204, 20)
-                    local wash = choice:CreateTexture(nil, "BACKGROUND")
-                    wash:SetAllPoints()
-                    choice.wash = wash
-                    local pip = choice:CreateTexture(nil, "ARTWORK")
-                    pip:SetPoint("LEFT", choice, "LEFT", 0, 0)
-                    pip:SetSize(2, 14)
-                    choice.pip = pip
-                    local choiceText = choice:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-                    choiceText:SetPoint("LEFT", choice, "LEFT", 8, 0)
-                    choiceText:SetPoint("RIGHT", choice, "RIGHT", -6, 0)
-                    choiceText:SetJustifyH("LEFT")
-                    choiceText:SetWordWrap(false)
-                    choice.choiceText = choiceText
-                    choice:SetScript("OnEnter", function(self)
-                        Paint(self.wash, 0.32, 0.24, 0.08, 0.95)
-                        self.choiceText:SetTextColor(1, 1, 1)
-                    end)
-                    choice:SetScript("OnLeave", function(self)
-                        Paint(self.wash, 0.06, 0.06, 0.08, 0.98)
-                        if self.chosen then
-                            self.choiceText:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
-                        else
+            local function RenderChoices()
+                for i = 1, visible do
+                    local item = items[offset + i]
+                    local chosen = item.value == selected
+                    local choice = choices[i]
+                    if not choice then
+                        choice = CreateFrame("Button", nil, menu)
+                        choice:SetSize(204, 20)
+                        local wash = choice:CreateTexture(nil, "BACKGROUND")
+                        wash:SetAllPoints()
+                        choice.wash = wash
+                        local pip = choice:CreateTexture(nil, "ARTWORK")
+                        pip:SetPoint("LEFT", choice, "LEFT", 0, 0)
+                        pip:SetSize(2, 14)
+                        choice.pip = pip
+                        local choiceText = choice:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                        choiceText:SetPoint("LEFT", choice, "LEFT", 8, 0)
+                        choiceText:SetPoint("RIGHT", choice, "RIGHT", -6, 0)
+                        choiceText:SetJustifyH("LEFT")
+                        choiceText:SetWordWrap(false)
+                        choice.choiceText = choiceText
+                        choice:SetScript("OnEnter", function(self)
+                            Paint(self.wash, 0.32, 0.24, 0.08, 0.95)
                             self.choiceText:SetTextColor(1, 1, 1)
-                        end
-                    end)
-                    choices[i] = choice
-                end
-                choice.chosen = chosen
-                choice:ClearAllPoints()
-                choice:SetPoint("TOPLEFT", menu, "TOPLEFT", 8, -4 - (i - 1) * 22)
-                Paint(choice.wash, 0.06, 0.06, 0.08, 0.98)
-                Paint(choice.pip, GOLD[1], GOLD[2], GOLD[3], chosen and 1 or 0)
-                choice.choiceText:SetText(item.text or tostring(item.value))
-                if chosen then
-                    choice.choiceText:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
-                else
-                    choice.choiceText:SetTextColor(1, 1, 1)
-                end
-                choice:SetScript("OnClick", function()
-                    if set then
-                        set(item.value)
+                        end)
+                        choice:SetScript("OnLeave", function(self)
+                            Paint(self.wash, 0.06, 0.06, 0.08, 0.98)
+                            if self.chosen then
+                                self.choiceText:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+                            else
+                                self.choiceText:SetTextColor(1, 1, 1)
+                            end
+                        end)
+                        choices[i] = choice
                     end
-                    row:Refresh()
-                    Lib:CloseDropdownMenu()
-                end)
-                choice:Show()
+                    choice.chosen = chosen
+                    choice:ClearAllPoints()
+                    choice:SetPoint("TOPLEFT", menu, "TOPLEFT", 8, -4 - (i - 1) * 22)
+                    Paint(choice.wash, 0.06, 0.06, 0.08, 0.98)
+                    Paint(choice.pip, GOLD[1], GOLD[2], GOLD[3], chosen and 1 or 0)
+                    choice.choiceText:SetText(EntryText(item))
+                    if chosen then
+                        choice.choiceText:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+                    else
+                        choice.choiceText:SetTextColor(1, 1, 1)
+                    end
+                    choice:SetScript("OnClick", function()
+                        if set then
+                            set(item.value)
+                        end
+                        row:Refresh()
+                        Lib:CloseDropdownMenu()
+                    end)
+                    choice:Show()
+                end
+                if lastOffset > 0 then
+                    menu.scrollHint:SetText(string.format("Scroll to browse  %d-%d / %d", offset + 1, offset + visible, count))
                 end
             end
+            menu:SetScript("OnMouseWheel", function(_, delta)
+                if lastOffset == 0 then
+                    Lib:CloseDropdownMenu()
+                    return
+                end
+                local nextOffset = max(0, math.min(lastOffset, offset - (delta > 0 and 3 or -3)))
+                if nextOffset ~= offset then
+                    offset = nextOffset
+                    RenderChoices()
+                end
+            end)
+            RenderChoices()
             local catcher = Lib.menuCatcher
             if not catcher then
                 catcher = CreateFrame("Button", nil, UIParent)
@@ -2680,6 +2908,10 @@ local function WidgetAPI(parent)
         button:SetSize(label == "Prune / Reset Character Gold Data" and 245 or 180, height)
         button:SetPoint("RIGHT", row, "RIGHT", -16, 0)
         button:SetText(label or "")
+        if _G.XiusCore and type(_G.XiusCore.ApplyButtonStyle) == "function" then
+            local btnVar = (label == "Prune / Reset Character Gold Data") and "danger" or "default"
+            _G.XiusCore:ApplyButtonStyle(button, btnVar)
+        end
         if button.GetTextWidth then
             local textW = Lib:SafeNum(button:GetTextWidth(), 0) or 0
             local minW = label == "Prune / Reset Character Gold Data" and 245 or 180
@@ -4299,7 +4531,11 @@ local function CreateSubTabButton(bar)
         if w then
             tex:SetWidth(w)
         end
-        PaintSubTabTex(tex, GOLD[1], GOLD[2], GOLD[3], 0.9)
+        if Lib:IsDarkTheme() then
+            tex:SetAlpha(0)
+        else
+            PaintSubTabTex(tex, GOLD[1], GOLD[2], GOLD[3], 0.9)
+        end
         tex:Hide()
         return tex
     end
@@ -4322,7 +4558,11 @@ local function CreateSubTabButton(bar)
     mark:SetHeight(2)
     mark:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 2, 1)
     mark:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2, 1)
-    PaintSubTabTex(mark, GOLD[1], GOLD[2], GOLD[3], 1)
+    if Lib:IsDarkTheme() then
+        PaintSubTabTex(mark, 0.294, 0.537, 0.780, 1)
+    else
+        PaintSubTabTex(mark, GOLD[1], GOLD[2], GOLD[3], 1)
+    end
     mark:Hide()
     btn.mark = mark
 
@@ -4354,16 +4594,31 @@ local function CreateSubTabButton(bar)
         local isSelected = self.selected and true or false
         local isHovered = self.hovered and true or false
         local isSearchHit = self.searchHit and true or false
+        local dark = Lib:IsDarkTheme()
         local label = (self.GetFontString and self:GetFontString()) or self.Text or self.label
         if isSelected then
             self:SetAlpha(1)
             for i = 1, #self.edges do
-                self.edges[i]:Show()
+                if dark then
+                    self.edges[i]:Hide()
+                else
+                    self.edges[i]:SetAlpha(1)
+                    PaintSubTabTex(self.edges[i], GOLD[1], GOLD[2], GOLD[3], 0.9)
+                    self.edges[i]:Show()
+                end
             end
-            PaintSubTabTex(self.mark, GOLD[1], GOLD[2], GOLD[3], 1)
+            if dark then
+                PaintSubTabTex(self.mark, 0.294, 0.537, 0.780, 1) -- #4B89C7
+            else
+                PaintSubTabTex(self.mark, GOLD[1], GOLD[2], GOLD[3], 1)
+            end
             self.mark:Show()
             if label and label.SetTextColor then
-                label:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+                if dark then
+                    label:SetTextColor(0.910, 0.925, 0.949) -- #E8ECF2
+                else
+                    label:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+                end
             end
         elseif isHovered then
             self:SetAlpha(1)
@@ -4371,23 +4626,39 @@ local function CreateSubTabButton(bar)
                 self.edges[i]:Hide()
             end
             if isSearchHit then
-                PaintSubTabTex(self.mark, GOLD[1], GOLD[2], GOLD[3], 0.55)
+                if dark then
+                    PaintSubTabTex(self.mark, 0.294, 0.537, 0.780, 0.55)
+                else
+                    PaintSubTabTex(self.mark, GOLD[1], GOLD[2], GOLD[3], 0.55)
+                end
                 self.mark:Show()
             else
                 self.mark:Hide()
             end
             if label and label.SetTextColor then
-                label:SetTextColor(1, 0.96, 0.78)
+                if dark then
+                    label:SetTextColor(0.863, 0.886, 0.925) -- #DCE2EC
+                else
+                    label:SetTextColor(1, 0.96, 0.78)
+                end
             end
         elseif isSearchHit then
             self:SetAlpha(0.95)
             for i = 1, #self.edges do
                 self.edges[i]:Hide()
             end
-            PaintSubTabTex(self.mark, GOLD[1], GOLD[2], GOLD[3], 0.45)
+            if dark then
+                PaintSubTabTex(self.mark, 0.294, 0.537, 0.780, 0.45)
+            else
+                PaintSubTabTex(self.mark, GOLD[1], GOLD[2], GOLD[3], 0.45)
+            end
             self.mark:Show()
             if label and label.SetTextColor then
-                label:SetTextColor(1, 0.88, 0.50)
+                if dark then
+                    label:SetTextColor(0.863, 0.886, 0.925)
+                else
+                    label:SetTextColor(1, 0.88, 0.50)
+                end
             end
         else
             self:SetAlpha(0.84)
@@ -4396,7 +4667,11 @@ local function CreateSubTabButton(bar)
             end
             self.mark:Hide()
             if label and label.SetTextColor then
-                label:SetTextColor(0.92, 0.92, 0.94)
+                if dark then
+                    label:SetTextColor(0.604, 0.639, 0.698) -- #9AA3B2
+                else
+                    label:SetTextColor(0.92, 0.92, 0.94)
+                end
             end
         end
     end
@@ -5249,13 +5524,17 @@ local function PlaceWindowTitle(frame)
         primary = secondary
         secondary = nil
     end
-    if primary and primary.ClearAllPoints then
+        if primary and primary.ClearAllPoints then
         primary:SetFontObject(GameFontNormal)
         local font, _, flags = primary:GetFont()
         if font then
             primary:SetFont(font, 12, flags or "")
         end
-        primary:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+        if Lib:IsDarkTheme() then
+            primary:SetTextColor(0.910, 0.925, 0.949) -- #E8ECF2
+        else
+            primary:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+        end
         primary:ClearAllPoints()
         primary:SetPoint("TOP", frame, "TOP", 0, -9)
         primary:SetText(text)
@@ -5274,7 +5553,11 @@ local function PlaceWindowTitle(frame)
     if font then
         frame.XiusCoreTitle:SetFont(font, 12, flags or "")
     end
-    frame.XiusCoreTitle:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+    if Lib:IsDarkTheme() then
+        frame.XiusCoreTitle:SetTextColor(0.910, 0.925, 0.949) -- #E8ECF2
+    else
+        frame.XiusCoreTitle:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+    end
     frame.XiusCoreTitle:ClearAllPoints()
     frame.XiusCoreTitle:SetPoint("TOP", frame, "TOP", 0, -9)
     frame.XiusCoreTitle:SetText(text)
@@ -6128,12 +6411,12 @@ function Lib:AttachSuiteSideTabs(parentFrame, activeId, opts)
             if def.id == "map" then
                 if type(o.onMap) == "function" then
                     pcall(o.onMap)
-                elseif WorldMapFrame then
+                elseif WorldMapFrame and not (InCombatLockdown and InCombatLockdown()) then
                     if not WorldMapFrame:IsShown() then
                         if type(_G.ToggleWorldMap) == "function" then
                             pcall(_G.ToggleWorldMap)
                         else
-                            WorldMapFrame:Show()
+                            pcall(WorldMapFrame.Show, WorldMapFrame)
                         end
                     end
                 end
@@ -6141,7 +6424,7 @@ function Lib:AttachSuiteSideTabs(parentFrame, activeId, opts)
                 if type(o.onLoot) == "function" then
                     pcall(o.onLoot)
                 else
-                    if WorldMapFrame and not WorldMapFrame:IsShown() then
+                    if WorldMapFrame and not WorldMapFrame:IsShown() and not (InCombatLockdown and InCombatLockdown()) then
                         if type(_G.ToggleWorldMap) == "function" then
                             pcall(_G.ToggleWorldMap)
                         elseif WorldMapFrame.Show then

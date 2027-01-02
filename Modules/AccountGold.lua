@@ -781,14 +781,26 @@ local function PlayerIdentity()
     if lastName ~= "" then
         fullName = firstName .. " " .. lastName
     end
-    -- Forever is one realm, so the saved key is the character name.
-    -- Retail keeps Name-Realm so alts on different realms stay separate.
-    local key = forever and fullName or MakeCharKey(fullName, normBase)
+    -- On WoW Forever, alts can share a first name and surname can resolve a tick
+    -- after login. Prefer UnitGUID("player") when available so shared-first-name
+    -- alts never collide; keep fullName / Name-Realm in CurrentCharacterKeySet
+    -- for seamless migration of existing entries.
+    local guid
+    if _G.UnitGUID then
+        local okG, g = pcall(_G.UnitGUID, "player")
+        guid = okG and ReadableString(g) or nil
+    end
+    local key
+    if forever and guid and guid ~= "" then
+        key = guid
+    else
+        key = forever and fullName or MakeCharKey(fullName, normBase)
+    end
     return fullName, realm, normBase, key, forever, firstName, lastName
 end
 
 -- Build every plausible SavedVariables key for the logged-in character so "You"
--- still matches legacy Forever rows keyed as Name-Surname (Xius-war).
+-- still matches legacy Forever rows keyed as Name-Surname (Xius-war) or fullName.
 local function CurrentCharacterKeySet()
     local fullName, realm, normBase, key, forever, firstName, lastName = PlayerIdentity()
     local keys = {}
@@ -801,6 +813,7 @@ local function CurrentCharacterKeySet()
         keys[lower(value)] = true
     end
     add(key)
+    add(fullName)
     if firstName and normBase then
         add(MakeCharKey(firstName, normBase))
     end

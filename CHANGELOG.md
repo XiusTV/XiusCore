@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.6.0 (2027-01-02)
+
+- Added unified 3-theme engine (`UI/Theme.lua`) supporting Blizzard Modern, Classic 2005, and Modern Dark across the Xius suite with live theme callbacks.
+- Added consolidated Blizzard frame mover (`Modules/Mover.lua`), Merchant Restock (`Modules/MerchantRestock.lua`), Square Minimap (`Modules/SquareMinimap.lua`), Quest Timer (`Modules/QuestTimer.lua`), Classic Quest Log skin (`Modules/ClassicQuestLogSkin.lua`), and What's Training (`Modules/WhatsTraining.lua` + data).
+- Added GUID-keyed `CharacterKey()` helpers (`Core/Init.lua`) and hardened `Services.lua`, `XiusUISettingsLib.lua`, `Minimap.lua`, and `QualityOfLife.lua` for WoW Forever 1.60.1.
+
 ## 1.5.10
 
 ### Added

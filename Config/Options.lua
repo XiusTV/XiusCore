@@ -36,8 +36,8 @@ function UI:ApplyLibraryPolicy()
     end
 end
 
-local PROFILE_KEYS = { "general", "quest", "qol", "druidMana", "threat", "xprep", "graphics", "marks", "itsdead", "tooltip", "onebank", "lfg", "debug", "gearset", "maps" }
-local CORE_PROFILE_KEYS = { general = true, qol = true, druidMana = true, debug = true }
+local PROFILE_KEYS = { "general", "mover", "quest", "qol", "druidMana", "threat", "xprep", "graphics", "marks", "itsdead", "tooltip", "onebank", "lfg", "debug", "gearset", "maps" }
+local CORE_PROFILE_KEYS = { general = true, mover = true, qol = true, druidMana = true, debug = true }
 
 local function CopyValue(value, seen)
     if type(value) ~= "table" then
@@ -144,6 +144,9 @@ function XiusUI:ApplyProfileModules()
             pcall(self.Movers.SetSnapEnabled, self.Movers, general.moverSnap ~= false)
         end
     end
+    if self.Mover and self.Mover.ApplyAll then
+        pcall(self.Mover.ApplyAll, self.Mover)
+    end
     local modules = self.modules
     if not modules then
         return
@@ -220,14 +223,12 @@ function XiusUI:ApplyProfileModules()
     end
 end
 
-function XiusUI:CharacterKey()
+function XiusUI:LegacyProfileKey()
     local name
     if UnitName then
         local ok, value = pcall(UnitName, "player")
         if ok and self.ReadableString then
             name = self:ReadableString(value)
-        elseif ok and type(value) == "string" then
-            name = value
         end
     end
     if type(name) ~= "string" or name == "" or name == "Unknown" then
@@ -238,8 +239,6 @@ function XiusUI:CharacterKey()
         local ok, value = pcall(GetRealmName)
         if ok and self.ReadableString then
             realm = self:ReadableString(value) or ""
-        elseif ok and type(value) == "string" then
-            realm = value
         end
     end
     local norm = string.lower(realm)
@@ -252,6 +251,10 @@ function XiusUI:CharacterKey()
         return name
     end
     return name .. "-" .. norm
+end
+
+function XiusUI:CharacterKey()
+    return self:GetCharacterKey(true)
 end
 
 function XiusUI:EnsureProfiles()
@@ -271,7 +274,11 @@ function XiusUI:EnsureProfiles()
         XiusUIDB.activeProfile = "Default"
     end
     local key = self:CharacterKey()
-    local legacy = self._legacyCharacterKey
+    self._legacyCharacterKey = nil
+    local legacy = self:LegacyProfileKey()
+    if not legacy or type(XiusUIDB.profileKeys[legacy]) ~= "string" then
+        legacy = self._legacyCharacterKey
+    end
     if key and legacy and legacy ~= key and type(XiusUIDB.profileKeys[key]) ~= "string" and type(XiusUIDB.profileKeys[legacy]) == "string" then
         XiusUIDB.profileKeys[key] = XiusUIDB.profileKeys[legacy]
     end
@@ -417,7 +424,8 @@ end
 function XiusUI:SetProfileMode(mode)
     self:EnsureProfiles()
     if mode == "character" then
-        local key = self:CharacterKey() or "Character"
+        local key = self:CharacterKey()
+        if not key then return end
         if type(XiusUIDB.profiles[key]) ~= "table" then
             self:SaveActiveProfile()
             XiusUIDB.profiles[key] = ProfileSnapshot()
@@ -570,6 +578,7 @@ local SLASH_PAGES = {
     ranks = "XPRep",
     spellranks = "XPRep",
     spellupgrade = "XPRep",
+    layer = "LayerSwap",
     map = "Maps",
     maps = "Maps",
     flight = "Maps",
@@ -620,6 +629,14 @@ local SLASH_PAGES = {
     xiusguide = "Guide",
     guidenav = "GuideNav",
     nav = "GuideNav",
+}
+
+local SLASH_SUBTABS = {
+    spell = "spellupgrade", spells = "spellupgrade", ranks = "spellupgrade",
+    spellranks = "spellupgrade", spellupgrade = "spellupgrade", xspell = "spellupgrade",
+    streak = "killstreak", kill = "killstreak", killstreak = "killstreak", xkill = "killstreak",
+    buff = "bufftracker", buffs = "bufftracker", bufftracker = "bufftracker",
+    xbt = "bufftracker", xiusbufftracker = "bufftracker",
 }
 
 SLASH_XIUSUI1 = "/xius"
@@ -673,7 +690,23 @@ SlashCmdList.XIUSUI = function(message)
             XiusUI:Print("Account Gold module is not loaded.", true)
         end
     elseif SLASH_PAGES[text] then
-        XiusUI:OpenOptions(SLASH_PAGES[text])
+        local page = SLASH_PAGES[text]
+        if text == "layer" and Lib.HasModule and not Lib:HasModule(page) then
+            if Lib:HasModule("Layer") then
+                page = "Layer"
+            elseif Lib:HasModule("XiusLayer") then
+                page = "XiusLayer"
+            elseif type(SlashCmdList.LAYERSWAP) == "function" then
+                DeferOptionsOpen("xius-open:layer", function()
+                    SlashCmdList.LAYERSWAP("")
+                end)
+                return
+            else
+                XiusUI:Print("Layer settings are unavailable. No layer module is loaded.", true)
+                return
+            end
+        end
+        XiusUI:OpenOptions(page, SLASH_SUBTABS[text])
     elseif text == "help" then
         XiusUI:Print("Commands: /xius, /xius unlock, /xius lock, /xius gold, /xius buttons, /xius threat, /xius xp, /xius marks, /xius itsdead, /xius dead, /xius gearset, /xius gear, /xius debug, /xius qol, /xius quest, /xius graphics, /xius streak, /xius spell, /xius layer, /xius tooltip, /xius bank, /xius lfg, /xius class, /xius usage, /xusage.")
     else

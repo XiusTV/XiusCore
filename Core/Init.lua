@@ -146,113 +146,16 @@ XiusUI.moduleList = XiusUI.moduleList or {}
 XiusUI._registered = XiusUI._registered or {}
 XiusUI._installed = XiusUI._installed or {}
 XiusUI._pages = XiusUI._pages or {}
-XiusUI.movers = XiusUI.movers or {}
-XiusUI.moverOrder = XiusUI.moverOrder or {}
 XiusUI.framesUnlocked = XiusUI.framesUnlocked and true or false
 
 -- XiusCore is the name modules call. It is the same table as XiusUI.
 XiusCore = XiusUI
-
-local function MoverDrag(entry, unlocked)
-    local frame = entry.frame
-    if type(frame) ~= "table" or not frame.SetMovable then
-        return
-    end
-    -- A callback owns that frame. Core only reports the new state.
-    if entry.onUnlockChanged then
-        return
-    end
-    if InCombatLockdown and InCombatLockdown() then
-        XiusCore.framesUnlockQueued = unlocked and true or false
-        return
-    end
-    if not entry.dragReady then
-        entry.dragReady = true
-        if frame.SetClampedToScreen then
-            pcall(frame.SetClampedToScreen, frame, true)
-        end
-        frame:SetScript("OnDragStart", function(self)
-            if not XiusCore.framesUnlocked or (InCombatLockdown and InCombatLockdown()) then
-                return
-            end
-            if self.StartMoving then
-                self:StartMoving()
-            end
-        end)
-        frame:SetScript("OnDragStop", function(self)
-            if InCombatLockdown and InCombatLockdown() then
-                return
-            end
-            if self.StopMovingOrSizing then
-                self:StopMovingOrSizing()
-            end
-        end)
-    end
-    pcall(frame.SetMovable, frame, unlocked and true or false)
-    if unlocked and frame.RegisterForDrag then
-        pcall(frame.RegisterForDrag, frame, "LeftButton")
-    end
-end
-
-function XiusUI:RegisterMover(key, frame, label, onUnlockChanged)
-    if type(key) ~= "string" or key == "" then
-        return nil
-    end
-    if type(label) == "function" then
-        onUnlockChanged = label
-        label = nil
-    end
-    local entry = self.movers[key]
-    if not entry then
-        entry = {}
-        self.movers[key] = entry
-        self.moverOrder[#self.moverOrder + 1] = key
-    end
-    entry.key = key
-    entry.frame = frame
-    entry.label = type(label) == "string" and label or entry.label or key
-    if type(onUnlockChanged) == "function" then
-        entry.onUnlockChanged = onUnlockChanged
-    end
-    local unlocked = self.framesUnlocked and true or false
-    if entry.onUnlockChanged then
-        pcall(entry.onUnlockChanged, unlocked, entry)
-    end
-    MoverDrag(entry, unlocked)
-    return entry
-end
-
-function XiusUI:UnregisterMover(key)
-    local entry = self.movers[key]
-    if not entry then
-        return
-    end
-    self.movers[key] = nil
-    for i = #self.moverOrder, 1, -1 do
-        if self.moverOrder[i] == key then
-            table.remove(self.moverOrder, i)
-        end
-    end
-end
 
 function XiusUI:FramesUnlocked()
     if self.framesUnlockQueued ~= nil then
         return self.framesUnlockQueued and true or false
     end
     return self.framesUnlocked and true or false
-end
-
-function XiusUI:ApplyRegisteredMovers(unlocked)
-    unlocked = unlocked and true or false
-    for i = 1, #self.moverOrder do
-        local entry = self.movers[self.moverOrder[i]]
-        if entry then
-            if type(entry.onUnlockChanged) == "function" then
-                pcall(entry.onUnlockChanged, unlocked, entry)
-            end
-            MoverDrag(entry, unlocked)
-        end
-    end
 end
 
 function XiusUI:SetFramesUnlocked(unlocked)

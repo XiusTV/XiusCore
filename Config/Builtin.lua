@@ -11,6 +11,7 @@ if not Lib or not Lib.RegisterModule then
 end
 
 local QOL = XiusUI.modules and XiusUI.modules.QoL
+local minimapModifier = "none"
 
 local function QoLDB()
     if QOL and QOL.GetDB then
@@ -379,6 +380,27 @@ Lib:RegisterModule({
                     end)
                 end
             end
+            local mr = _G.XiusCore and _G.XiusCore.MerchantRestock
+            if mr then
+                api:AddSection("Merchant Auto-Restock")
+                api:AddCheckbox("Enable Merchant Auto-Restock", function()
+                    return mr.IsEnabled()
+                end, function(value)
+                    mr.SetEnabled(value)
+                end, "Automatically buys missing ammo, reagents, or food at merchants using bundle-safe BAG_UPDATE delta polling. Hold Shift at a merchant to skip.")
+                if api.AddInput then
+                    api:AddInput("Restock targets (itemID:qty)", function()
+                        return mr.FormatListText()
+                    end, function(value)
+                        mr.SetListFromText(value)
+                    end, "Comma-separated itemID:targetQty pairs for this character (e.g. 2512:2000, 1708:20).")
+                end
+                if api.AddButton then
+                    api:AddButton("Clear Restock List", function()
+                        mr.ClearList()
+                    end)
+                end
+            end
             api:AddCheckbox("Class-colored name backgrounds", function()
                 return Flag("classNameBg", false)
             end, function(value)
@@ -690,6 +712,7 @@ Lib:RegisterModule({
         end
         local general = GeneralDB()
         general.showMinimap = true
+        general.minimapClickActions = nil
         general.chat = true
         general.moverGrid = true
         general.moverSnap = true
@@ -757,23 +780,88 @@ Lib:RegisterModule({
                     general.moverSnap = value and true or false
                 end
             end, "Snaps dragged frames to screen center or nearby Xius frames within 6px.")
-            api:AddButton("Toggle Frame Lock", function()
-                if Lib.ToggleFramesUnlocked then
-                    Lib:ToggleFramesUnlocked()
+            api:AddCheckbox("Enable Blizzard default frame movers (opt-in)", function()
+                return XiusUI and XiusUI.Mover and XiusUI.Mover.IsBlizzardEnabled and XiusUI.Mover:IsBlizzardEnabled() or false
+            end, function(value)
+                if XiusUI and XiusUI.Mover and XiusUI.Mover.SetBlizzardEnabled then
+                    XiusUI.Mover:SetBlizzardEnabled(value)
                 end
-            end)
+            end, "Opt-in MoveAny-style overlays for common Blizzard frames (Minimap, Player/Target, Buffs/Debuffs, Quest Tracker, Chat, Tooltip Anchor, Top Widgets, Group Loot, Error Frame). Auto-locks on combat.")
+            api:AddButtonGroup({
+                {
+                    text = "Toggle Frame Lock (/xmove)",
+                    width = 185,
+                    onClick = function()
+                        if XiusUI and XiusUI.Mover and XiusUI.Mover.ToggleUnlock then
+                            XiusUI.Mover:ToggleUnlock()
+                        elseif Lib.ToggleFramesUnlocked then
+                            Lib:ToggleFramesUnlocked()
+                        end
+                    end,
+                },
+                {
+                    text = "Reset All Movers",
+                    width = 140,
+                    onClick = function()
+                        if XiusUI and XiusUI.Mover and XiusUI.Mover.ResetAll then
+                            XiusUI.Mover:ResetAll()
+                        end
+                    end,
+                },
+            })
+            if XiusUI and XiusUI.Mover and XiusUI.Mover.GetBlizzardCatalog then
+                local catalog = XiusUI.Mover:GetBlizzardCatalog()
+                if type(catalog) == "table" and #catalog > 0 then
+                    api:AddSection("Non-Xius / Blizzard Frames")
+                    for i = 1, #catalog do
+                        local item = catalog[i]
+                        local key = item.key
+                        local label = item.label
+                        local _, row = api:AddCheckbox(label, function()
+                            return XiusUI and XiusUI.Mover and XiusUI.Mover.IsBlizzardFrameEnabled
+                                and XiusUI.Mover:IsBlizzardFrameEnabled(key) or false
+                        end, function(value)
+                            if XiusUI and XiusUI.Mover and XiusUI.Mover.SetBlizzardFrameEnabled then
+                                XiusUI.Mover:SetBlizzardFrameEnabled(key, value)
+                            end
+                        end, "Enable overlay-driven moving for " .. label .. " during Unlock Frames (/xmove). Zero taint; auto-locks in combat.")
+                        if row and type(CreateFrame) == "function" then
+                            local resetBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+                            if resetBtn then
+                                resetBtn:SetSize(48, 18)
+                                resetBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+                                resetBtn:SetText("Reset")
+                                if _G.XiusCore and type(_G.XiusCore.ApplyButtonStyle) == "function" then
+                                    _G.XiusCore:ApplyButtonStyle(resetBtn, "chrome")
+                                end
+                                resetBtn:SetScript("OnClick", function()
+                                    if XiusUI and XiusUI.Mover and XiusUI.Mover.Reset then
+                                        XiusUI.Mover:Reset(key)
+                                    end
+                                end)
+                            end
+                        end
+                    end
+                end
+            end
             return
         end
 
         api:AddSection("Minimap & Window")
         api:AddDropdown("UI Style", Lib.THEMES or {
             { value = "blizzard_modern", text = "Blizzard Modern" },
-            { value = "blizzard_classic", text = "Blizzard Classic" },
+            { value = "classic_2005", text = "Classic 2005" },
+            { value = "modern_dark", text = "Modern Dark" },
         }, function()
+            if _G.XiusCore and _G.XiusCore.GetActiveStyle then
+                return _G.XiusCore:GetActiveStyle()
+            end
             return Lib.GetTheme and Lib:GetTheme() or "blizzard_modern"
         end, function(value)
             if Lib.SetTheme then
                 Lib:SetTheme(value)
+            elseif _G.XiusCore and _G.XiusCore.SetActiveStyle then
+                _G.XiusCore:SetActiveStyle(value)
             else
                 general.uiTheme = value
             end
@@ -785,12 +873,28 @@ Lib:RegisterModule({
             if XiusUI.RefreshMinimapButton then
                 XiusUI:RefreshMinimapButton()
             end
-        end, "Left-click opens settings. Right-click toggles movers. Drag moves the icon.")
+        end, "Shows the Xius Core minimap button. Drag it to move it around the minimap.")
         api:AddCheckbox("Shell chat notices", function()
             return general.chat ~= false
         end, function(value)
             general.chat = value and true or false
         end, "Shows short Xius Core load messages.")
+        local actions = ns.MinimapActions
+        local buttonRows = {}
+        api:AddDropdown("Editing Modifier", actions.modifiers, function()
+            return minimapModifier
+        end, function(value)
+            minimapModifier = value
+            for _, row in ipairs(buttonRows) do row:Refresh() end
+        end, "Choose which five minimap bindings to edit. Clicks with multiple modifiers held are ignored.")
+        for index, binding in ipairs(actions.bindings) do
+            buttonRows[index] = api:AddDropdown(binding.text, actions.choices, function()
+                return actions.Get(minimapModifier, binding)
+            end, function(value)
+                actions.Set(minimapModifier, binding, value)
+            end, "Choose what this click does on the Xius Core minimap button. Select None to leave it unbound.",
+                { maxVisible = 12 })
+        end
         api:AddButton("Reset Window", function()
             if Lib.ResetWindow then
                 Lib:ResetWindow()

@@ -2,7 +2,7 @@ local addonName, ns = ...
 
 --[[
     Round minimap button.
-    Left-click opens settings. Right-click toggles frame movers.
+    Click bindings live in the Core General settings.
     Drag moves the icon. Angle lives on XiusCoreDB.minimapAngle.
 ]]
 
@@ -85,22 +85,6 @@ local function Shown()
     return true
 end
 
-local function ShowTip(owner)
-    if not GameTooltip or not owner then
-        return
-    end
-    local accent = Media.accent
-    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
-    GameTooltip:SetText("Xius Core", accent[1], accent[2], accent[3])
-    GameTooltip:AddLine("Left-Click: Open Settings", 1, 1, 1)
-    GameTooltip:AddLine("Right-Click: Toggle Frame Movers", 1, 1, 1)
-    if type(_G.XiusGuide) == "table" and type(_G.XiusGuide.ToggleWindow) == "function" then
-        GameTooltip:AddLine("Middle-Click: Toggle XiusGuide", 1, 1, 1)
-    end
-    GameTooltip:AddLine("Drag: Move Minimap Icon", 0.8, 0.8, 0.8)
-    GameTooltip:Show()
-end
-
 local function HideTip()
     if GameTooltip then
         GameTooltip:Hide()
@@ -127,6 +111,220 @@ local function OpenSettings()
     if lib and lib.Toggle then
         lib:Toggle()
     end
+end
+
+local Actions = {
+    bindings = {
+        { key = "LeftButton", text = "Left Click", legend = "Left-Click" },
+        { key = "RightButton", text = "Right Click", legend = "Right-Click" },
+        { key = "MiddleButton", text = "Middle Click", legend = "Middle-Click" },
+        { key = "Button4", text = "Button 4" },
+        { key = "Button5", text = "Button 5" },
+    },
+    modifiers = {
+        { value = "none", text = "No Modifier" },
+        { value = "shift", text = "Shift", isDown = IsShiftKeyDown },
+        { value = "ctrl", text = "Ctrl", isDown = IsControlKeyDown },
+        { value = "alt", text = "Alt", isDown = IsAltKeyDown },
+    },
+    defaults = {
+        none = { LeftButton = "settings", RightButton = "unlock", MiddleButton = "guideWindow" },
+        shift = { LeftButton = "settings", RightButton = "unlock" },
+    },
+    legacy = {
+        none = { LeftButton = "LeftButton", RightButton = "RightButton", MiddleButton = "MiddleButton" },
+        shift = { shiftLeftButton = "LeftButton", shiftRightButton = "RightButton" },
+    },
+    choices = {
+        { value = "none", text = "None" },
+        { value = "settings", text = "Open Xius Core Settings", run = OpenSettings },
+        { value = "unlock", text = "Toggle Unlock Frames", run = ToggleMovers },
+        { value = "movers", text = "Open Movers Tab", page = "General", subTab = "movers" },
+        { value = "debug", text = "Open Debug Tab", page = "General", subTab = "debug" },
+        { value = "profiles", text = "Open Profiles Tab", page = "Profiles" },
+        { value = "usage", text = "Open Addon Usage Tab", page = "Usage" },
+        { value = "reload", text = "Reload UI", run = ReloadUI },
+        { value = "collector", text = "Toggle Minimap Button Collector", run = function()
+            local collector = XiusUI.modules and XiusUI.modules.MinimapButtons
+            if not collector or not collector.ToggleDrawer then
+                return false
+            end
+            return collector:ToggleDrawer()
+        end },
+        { value = "threat", text = "Threat Meter Settings", page = "Threat" },
+        { value = "tracker", text = "Tracker Settings", page = "XPRep" },
+        { value = "marks", text = "Marks Bar Settings", page = "Marks" },
+        { value = "itsDead", text = "It's Dead Settings", page = "ItsDead" },
+        { value = "frames", text = "Frames Settings", page = "Frames" },
+        { value = "qol", text = "Quality of Life Settings", page = "QoL" },
+        { value = "maps", text = "Maps Settings", page = "Maps" },
+        { value = "lfg", text = "LFG Settings", page = "LFG" },
+        { value = "tooltip", text = "Tooltip Settings", page = "Tooltip" },
+        { value = "classQol", text = "Class QoL Settings", page = "ClassQoL" },
+        { value = "graphics", text = "Max Graphics Settings", page = "Graphics" },
+        { value = "gearSet", text = "Gear Set Settings", page = "GearSet" },
+        { value = "commerce", text = "Commerce Settings", page = "Commerce" },
+        { value = "guide", text = "Guide Settings", page = "Guide" },
+        { value = "loot", text = "Loot Settings", page = "Loot" },
+        { value = "lfgWindow", text = "Open LFG Window", slash = "XIUSLFG" },
+        { value = "auctionWindow", text = "Open Auction Window", slash = "XIUSAUCTION", args = "show" },
+        { value = "bankWindow", text = "Open OneBank Window", slash = "XIUSONEBANK" },
+        { value = "commerceWindow", text = "Open Commerce Panel", page = "Commerce" },
+        { value = "mapWindow", text = "Open World Map", slash = "XIUSMAPS", args = "world" },
+        { value = "flightWindow", text = "Open Flight Window", slash = "XIUSMAPS", args = "flight" },
+        { value = "dungeonWindow", text = "Open Dungeon Window", slash = "XIUSMAPS", args = "dungeon" },
+        { value = "trackerWindow", text = "Open Tracker Panel", slash = "XIUSXPTRACKER" },
+        { value = "farmWindow", text = "Open Farm Menu", run = function(owner)
+            local tracker = _G.XiusTracker
+            local farm = tracker and tracker.Farm
+            if not farm or not farm.ToggleMenu then
+                return false
+            end
+            farm:ToggleMenu(owner)
+        end },
+        { value = "instanceWindow", text = "Open Instance Window", slash = "XIUSINSTANCETRACKER" },
+        { value = "gearWindow", text = "Open Gear Set Panel", slash = "XIUSGEARSET" },
+        { value = "guideWindow", text = "Open Guide Window", run = function()
+            local guide = _G.XiusGuide
+            if type(guide) ~= "table" or type(guide.ToggleWindow) ~= "function" then
+                return false
+            end
+            guide.ToggleWindow()
+        end },
+        { value = "readyWindow", text = "Open Ready Check Window", slash = "XIUSFRAMES", args = "ready" },
+    },
+    byValue = {},
+    byClick = {},
+}
+ns.MinimapActions = Actions
+
+for _, action in ipairs(Actions.choices) do
+    Actions.byValue[action.value] = action
+end
+for _, binding in ipairs(Actions.bindings) do
+    Actions.byClick[binding.key] = binding
+end
+
+local function GetSavedActions()
+    local general = XiusUI:CoreDB().general
+    local saved = general.minimapClickActions
+    if type(saved) ~= "table" then
+        return nil
+    end
+    if saved.version ~= 2 then
+        for modifier, keys in pairs(Actions.legacy) do
+            for oldKey, buttonKey in pairs(keys) do
+                local value = saved[oldKey]
+                if Actions.byValue[value] then
+                    if type(saved[modifier]) ~= "table" then saved[modifier] = {} end
+                    if saved[modifier][buttonKey] == nil then saved[modifier][buttonKey] = value end
+                    saved[oldKey] = nil
+                end
+            end
+        end
+        saved.version = 2
+    end
+    return saved
+end
+
+local function ReadBinding(saved, modifier, binding)
+    local row = saved and saved[modifier]
+    local value = type(row) == "table" and row[binding.key]
+    local defaults = Actions.defaults[modifier]
+    return Actions.byValue[value] and value or (defaults and defaults[binding.key]) or "none"
+end
+
+function Actions.Get(modifier, binding)
+    return ReadBinding(GetSavedActions(), modifier, binding)
+end
+
+function Actions.Set(modifier, binding, value)
+    if not Actions.byValue[value] then
+        return
+    end
+    local saved = GetSavedActions()
+    if not saved then
+        saved = { version = 2 }
+        XiusUI:CoreDB().general.minimapClickActions = saved
+    end
+    local row = saved[modifier]
+    if type(row) ~= "table" then
+        row = {}
+        saved[modifier] = row
+    end
+    row[binding.key] = value
+end
+
+local function ClickModifier()
+    local modifier = "none"
+    for _, entry in ipairs(Actions.modifiers) do
+        if entry.isDown then
+            local down = entry.isDown()
+            if issecretvalue and issecretvalue(down) then return nil end
+            if down then
+                if modifier ~= "none" then return nil end
+                modifier = entry.value
+            end
+        end
+    end
+    return modifier
+end
+
+local function RunAction(action, owner)
+    if action.run then
+        return action.run(owner)
+    elseif action.slash then
+        local handler = _G.SlashCmdList and _G.SlashCmdList[action.slash]
+        if type(handler) == "function" then
+            handler(action.args or "")
+            return
+        end
+    elseif action.page then
+        local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+        if lib and lib:HasModule(action.page) and XiusUI.OpenOptions then
+            XiusUI:OpenOptions(action.page, action.subTab)
+            return
+        end
+    end
+    return false
+end
+
+local function ExecuteAction(action, owner)
+    if action.value == "none" then
+        return
+    end
+    if InFight() then
+        XiusUI:Print("Minimap action unavailable in combat.", true)
+        return
+    end
+    if RunAction(action, owner) == false then
+        XiusUI:Print(action.text .. " is unavailable.", true)
+    end
+end
+
+local function ShowTip(owner, compartment)
+    if not GameTooltip or not owner then
+        return
+    end
+    local accent = Media.accent
+    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+    GameTooltip:SetText("Xius Core", accent[1], accent[2], accent[3])
+    local saved = not compartment and GetSavedActions() or nil
+    for index = 1, compartment and 1 or #Actions.modifiers do
+        local modifier = Actions.modifiers[index]
+        local prefix = index == 1 and "" or (modifier.text .. " + ")
+        for buttonIndex = 1, compartment and 2 or #Actions.bindings do
+            local binding = Actions.bindings[buttonIndex]
+            local value = ReadBinding(saved, modifier.value, binding)
+            if value ~= "none" then
+                GameTooltip:AddLine(prefix .. (binding.legend or binding.text) .. ": " .. Actions.byValue[value].text, 1, 1, 1)
+            end
+        end
+    end
+    if not compartment then
+        GameTooltip:AddLine("Drag: Move Minimap Icon", 0.8, 0.8, 0.8)
+    end
+    GameTooltip:Show()
 end
 
 local function DragUpdate(self)
@@ -187,7 +385,7 @@ local function CreateButton()
     button:SetSize(31, 31)
     button:SetFrameStrata("MEDIUM")
     button:SetFrameLevel(8)
-    button:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
+    button:RegisterForClicks("AnyUp")
     button:RegisterForDrag("LeftButton")
 
     local background = button:CreateTexture(nil, "BACKGROUND")
@@ -258,15 +456,10 @@ local function CreateButton()
             self.dragged = false
             return
         end
-        if mouseButton == "RightButton" then
-            ToggleMovers()
-        elseif mouseButton == "MiddleButton" then
-            local xg = _G.XiusGuide
-            if type(xg) == "table" and type(xg.ToggleWindow) == "function" then
-                pcall(xg.ToggleWindow)
-            end
-        else
-            OpenSettings()
+        local binding = Actions.byClick[mouseButton]
+        local modifier = binding and ClickModifier()
+        if modifier then
+            ExecuteAction(Actions.byValue[Actions.Get(modifier, binding)], self)
         end
     end)
     button:SetScript("OnDragStart", function(self)
@@ -321,15 +514,11 @@ XiusUI:RegisterEvent("PLAYER_LOGIN", function()
 end)
 
 function XiusUI_OnAddonCompartmentClick(_, mouseButton)
-    if mouseButton == "RightButton" then
-        ToggleMovers()
-    else
-        OpenSettings()
-    end
+    ExecuteAction(Actions.byValue[mouseButton == "RightButton" and "unlock" or "settings"])
 end
 
 function XiusUI_OnAddonCompartmentEnter(_, owner)
-    ShowTip(owner)
+    ShowTip(owner, true)
 end
 
 function XiusUI_OnAddonCompartmentLeave()
